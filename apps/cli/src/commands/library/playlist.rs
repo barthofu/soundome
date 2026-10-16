@@ -102,7 +102,17 @@ async fn resolve_playlist(client: &ApiClient, id_or_name: &str) -> anyhow::Resul
         0 => anyhow::bail!("No playlist matching '{}'", id_or_name),
         1 => Ok(matched[0].clone()),
         _ => {
-            let names: Vec<_> = matched.iter().map(|p| p.name.as_str()).collect();
+            let names: Vec<_> = matched
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{} · {} · {}",
+                        p.source,
+                        p.owner.as_deref().unwrap_or("Unknown owner"),
+                        p.name
+                    )
+                })
+                .collect();
             let selection = Select::with_theme(&ColorfulTheme::default())
                 .with_prompt("Multiple playlists matched — pick one")
                 .items(&names)
@@ -125,18 +135,20 @@ pub async fn list(client: &ApiClient, format: OutputFormat) -> anyhow::Result<()
             }
 
             println!(
-                "{:>4}  {:<40}  {}",
+                "{:>4}  {:<40}  {:<24}  {}",
                 style("ID").bold().dim(),
                 style("Name").bold().dim(),
+                style("Owner").bold().dim(),
                 style("Source").bold().dim()
             );
-            println!("{}", style("─".repeat(64)).dim());
+            println!("{}", style("─".repeat(96)).dim());
 
             for p in &playlists {
                 println!(
-                    "{:>4}  {:<40}  {}",
+                    "{:>4}  {:<40}  {:<24}  {}",
                     style(p.id).cyan(),
                     p.name,
+                    p.owner.as_deref().unwrap_or("Unknown owner"),
                     style(&p.source).dim()
                 );
             }
@@ -175,15 +187,29 @@ pub async fn download(
     let playlist = resolve_playlist(client, id_or_name).await?;
     let tracks = client.get_playlist_tracks(playlist.id).await?;
 
+    let safe_playlist_name = sanitize_category_component(&playlist.name, "Unnamed playlist");
     let playlist_dir_name = if opts.with_playlist_id {
-        format!("{:04} - {}", playlist.id, sanitize_filename(&playlist.name))
+        format!("{:04} - {}", playlist.id, safe_playlist_name)
     } else {
-        sanitize_filename(&playlist.name)
+        safe_playlist_name
     };
     let target_root = if opts.flat {
         output.to_path_buf()
     } else {
-        output.join(playlist_dir_name)
+        output
+            .join(sanitize_category_component(
+                &playlist.source.to_lowercase(),
+                "Unknown platform",
+            ))
+            .join(sanitize_category_component(
+                playlist
+                    .owner
+                    .as_deref()
+                    .filter(|owner| !owner.trim().is_empty())
+                    .unwrap_or("Unknown"),
+                "Unknown",
+            ))
+            .join(playlist_dir_name)
     };
 
     let manifest_dest = opts
@@ -625,4 +651,13 @@ fn sanitize_filename(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string()
+}
+
+fn sanitize_category_component(name: &str, fallback: &str) -> String {
+    let safe = sanitize_filename(name);
+    if matches!(safe.as_str(), "" | "." | "..") {
+        fallback.to_string()
+    } else {
+        safe
+    }
 }

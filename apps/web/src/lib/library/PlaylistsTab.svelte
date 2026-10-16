@@ -2,7 +2,33 @@
   import { lib } from './store.svelte';
   import { getSyncSchedules, createSyncSchedule, deleteSyncSchedule } from '../api';
   import type { SyncScheduleDto } from '../api';
+  import type { LibraryPlaylistDto } from '../types';
   import { infiniteScroll } from '../utils/infiniteScroll';
+
+  let playlistGroups = $derived.by(() => {
+    const groups = new Map<string, {
+      source: string;
+      owners: { name: string; playlists: LibraryPlaylistDto[] }[];
+    }>();
+
+    for (const playlist of lib.filteredPlaylists) {
+      const sourceGroup = groups.get(playlist.source) ?? {
+        source: playlist.source,
+        owners: [],
+      };
+      if (!groups.has(playlist.source)) groups.set(playlist.source, sourceGroup);
+
+      const ownerName = playlist.owner?.trim() || 'Unknown owner';
+      let ownerGroup = sourceGroup.owners.find((group) => group.name === ownerName);
+      if (!ownerGroup) {
+        ownerGroup = { name: ownerName, playlists: [] };
+        sourceGroup.owners.push(ownerGroup);
+      }
+      ownerGroup.playlists.push(playlist);
+    }
+
+    return [...groups.values()];
+  });
 
   function fmtDuration(secs: number | null): string {
     if (secs == null) return '—';
@@ -85,6 +111,7 @@
         <div class="detail-info">
           <div class="detail-type">{playlist.source}</div>
           <h2>{playlist.name}</h2>
+          <div class="detail-meta">Owner: {playlist.owner?.trim() || 'Unknown owner'}</div>
           <div class="detail-meta">{lib.drillPlaylistTracks.length} track{lib.drillPlaylistTracks.length !== 1 ? 's' : ''}</div>
           {#if playlist.source_url}
             <a class="source-link" href={playlist.source_url} target="_blank" rel="noopener noreferrer">Open source ↗</a>
@@ -151,22 +178,32 @@
   {#if lib.filteredPlaylists.length === 0}
     <p class="status">No playlists found.</p>
   {:else}
-    <div class="grid">
-       {#each lib.filteredPlaylists as p (p.id)}
-         <div class="card">
-           <button class="card-main" onclick={() => lib.drillIntoPlaylist(p)}>
-             {@render coverWrap(p.cover, p.name)}
-            <div class="card-info">
-              <div class="card-title" title={p.name}>{p.name}</div>
-              <div class="card-sub">{p.source}</div>
+    {#each playlistGroups as sourceGroup (sourceGroup.source)}
+      <section class="source-group">
+        <h3>{sourceGroup.source}</h3>
+        {#each sourceGroup.owners as ownerGroup (ownerGroup.name)}
+          <div class="owner-group">
+            <h4>{ownerGroup.name}</h4>
+            <div class="grid">
+              {#each ownerGroup.playlists as p (p.id)}
+                <div class="card">
+                  <button class="card-main" onclick={() => lib.drillIntoPlaylist(p)}>
+                    {@render coverWrap(p.cover, p.name)}
+                    <div class="card-info">
+                      <div class="card-title" title={p.name}>{p.name}</div>
+                      <div class="card-sub">{p.source}</div>
+                    </div>
+                  </button>
+                  <div class="card-hover-actions">
+                    <button class="btn-delete" onclick={(e) => { e.stopPropagation(); lib.handleDeletePlaylist(p.id); }}>Del</button>
+                  </div>
+                </div>
+              {/each}
             </div>
-          </button>
-          <div class="card-hover-actions">
-            <button class="btn-delete" onclick={(e) => { e.stopPropagation(); lib.handleDeletePlaylist(p.id); }}>Del</button>
           </div>
-        </div>
-      {/each}
-    </div>
+        {/each}
+      </section>
+    {/each}
     {#if lib.playlistsHasMore}
       <div class="scroll-sentinel" use:infiniteScroll={() => lib.loadMorePlaylists()}>
         {#if lib.playlistsLoadingMore}<span class="status">Loading more…</span>{/if}
@@ -201,6 +238,20 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 1rem;
+  }
+  .source-group { margin-bottom: 1.5rem; }
+  .source-group h3 {
+    margin: 0 0 0.65rem;
+    font-size: 1rem;
+    font-weight: 650;
+    text-transform: capitalize;
+  }
+  .owner-group { margin: 0 0 1rem 0.5rem; }
+  .owner-group h4 {
+    margin: 0 0 0.5rem;
+    color: var(--muted, #888);
+    font-size: 0.85rem;
+    font-weight: 500;
   }
   .card {
     background: var(--card-bg, #1c1c1c);

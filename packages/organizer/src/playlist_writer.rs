@@ -13,6 +13,7 @@ use shared::{
 /// Write an M3U8 playlist file to `output_dir`.
 ///
 /// - Creates `output_dir` when it does not exist.
+/// - Categorizes by source platform and owner under `output_dir`.
 /// - Derives the file name from `playlist.name` (sanitized).
 /// - Overwrites any existing file with the same name.
 /// - Skips tracks that have no `file_path` (not yet finalized) or that still
@@ -24,7 +25,21 @@ pub fn write_m3u8(
     tracks: &[Track],
     output_dir: &Path,
 ) -> SoundomeResult<PathBuf> {
-    std::fs::create_dir_all(output_dir).map_err(|e| {
+    let platform_dir = sanitize_name(&playlist.source.as_ref().to_string().to_lowercase());
+    let owner_name = playlist
+        .owner
+        .as_deref()
+        .filter(|owner| !owner.trim().is_empty())
+        .unwrap_or("Unknown");
+    let owner_dir = sanitize_name(owner_name);
+    let owner_dir = if matches!(owner_dir.as_str(), "" | "." | "..") {
+        "Unknown".to_string()
+    } else {
+        owner_dir
+    };
+    let output_dir = output_dir.join(platform_dir).join(owner_dir);
+
+    std::fs::create_dir_all(&output_dir).map_err(|e| {
         Error::Custom(format!(
             "Failed to create M3U8 output directory {:?}: {}",
             output_dir, e
@@ -88,6 +103,7 @@ mod tests {
             id: Some(1),
             name: name.to_string(),
             source: shared::models::Platform::Spotify,
+            owner: Some("playlist owner".to_string()),
             source_url: None,
             cover: None,
         }
@@ -146,6 +162,14 @@ mod tests {
 
         let path = write_m3u8(&playlist, &tracks, &dir_path).unwrap();
         assert_eq!(path.file_name().unwrap(), "My Playlist.m3u8");
+        assert_eq!(
+            path.parent().unwrap().file_name().unwrap(),
+            "playlist owner"
+        );
+        assert_eq!(
+            path.parent().unwrap().parent().unwrap().file_name().unwrap(),
+            "spotify"
+        );
 
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(content.starts_with("#EXTM3U\n"));

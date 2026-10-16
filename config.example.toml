@@ -313,8 +313,8 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 
 # [playlists]
 
-# Directory where .m3u8 playlist files are written after each sync.
+# Output root where .m3u8 playlist files are grouped by platform and owner.
 # May be an absolute path or relative to the working directory.
-# Defaults to "{general.base_library_dir}/Playlists/" when absent.
+# Defaults to "{general.base_library_dir}/.playlists/" when absent.
 # ENV: SOUNDOME__PLAYLISTS__M3U8_DIR
-# m3u8_dir = "library/Playlists"
+# m3u8_dir = "library/.playlists"

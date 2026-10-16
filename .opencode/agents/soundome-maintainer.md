@@ -1,5 +1,5 @@
 ---
-model: github-copilot/gpt-6-luna#high
+model: github-copilot/gemini-4-hydrogen
 mode: primary
 ---
 

@@ -96,6 +96,7 @@ diesel::table! {
         source_url -> Nullable<Text>,
         cover -> Nullable<Text>,
         last_sync -> Nullable<Timestamp>,
+        owner -> Nullable<Text>,
     }
 }
 

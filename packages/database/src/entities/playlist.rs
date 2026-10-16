@@ -16,6 +16,7 @@ pub struct PlaylistEntity {
     pub source_url: Option<String>,
     pub cover: Option<String>,
     pub last_sync: Option<chrono::NaiveDateTime>,
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Insertable, Deserialize)]
@@ -26,6 +27,7 @@ pub struct NewPlaylistEntity {
     pub source_url: Option<String>,
     pub cover: Option<String>,
     pub last_sync: Option<chrono::NaiveDateTime>,
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, AsChangeset, Deserialize)]
@@ -36,6 +38,7 @@ pub struct UpdatePlaylistEntity {
     pub source_url: Option<String>,
     pub cover: Option<String>,
     pub last_sync: Option<chrono::NaiveDateTime>,
+    pub owner: Option<String>,
 }
 
 // ================================================================================================

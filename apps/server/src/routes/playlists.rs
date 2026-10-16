@@ -24,6 +24,7 @@ pub struct PlaylistDto {
     pub id: i32,
     pub name: String,
     pub source: String,
+    pub owner: Option<String>,
     pub source_url: Option<String>,
     pub cover: Option<String>,
 }
@@ -93,6 +94,7 @@ pub async fn get_all(
                             id: p.id?,
                             name: p.name,
                             source: p.source.as_ref().to_string(),
+                            owner: p.owner,
                             source_url: p.source_url,
                             cover: p.cover,
                         })

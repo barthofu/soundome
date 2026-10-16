@@ -140,6 +140,7 @@ impl DownloadService {
                     id: None,
                     name,
                     source: platform,
+                    owner: None,
                     source_url: Some(url.to_string()),
                     cover: None,
                 }

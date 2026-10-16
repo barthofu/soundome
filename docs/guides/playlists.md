@@ -141,21 +141,31 @@ After every playlist sync, Soundome writes a `.m3u8` file so that Navidrome, Jel
 By default, M3U8 files are written to:
 
 ```
-<base_library_dir>/Playlists/<PlaylistName>.m3u8
+<base_library_dir>/.playlists/<platform>/<owner>/<PlaylistName>.m3u8
 ```
 
-Override the directory:
+Playlists are grouped first by source platform and then by their source account
+owner. When a platform does not expose the owner, Soundome uses `Unknown`.
+Spotify, SoundCloud, and YouTube Music currently provide owner metadata; the
+plain YouTube playlist adapter does not yet fetch playlist metadata.
+
+Override the output root (the platform and owner folders are still created below it):
 
 ```toml
 [playlists]
-m3u8_dir = "/mnt/music/Playlists"
+m3u8_dir = "/mnt/music/.playlists"
 ```
 
 Or:
 
 ```
-SOUNDOME__PLAYLISTS__M3U8_DIR=/mnt/music/Playlists
+SOUNDOME__PLAYLISTS__M3U8_DIR=/mnt/music/.playlists
 ```
+
+The web library groups playlists by platform and owner. In the CLI, playlist
+listing shows both values, and `library playlist download` uses the same
+`<output>/<platform>/<owner>/<playlist>/` hierarchy by default. Its explicit
+`--flat` option continues to write files directly into the output directory.
 
 ### File format
 

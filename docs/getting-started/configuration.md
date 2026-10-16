@@ -182,7 +182,7 @@ See [../operations/playlist-m3u8-export.md](../operations/playlist-m3u8-export.m
 
 | Key | Type | Default | Description | Environment variable |
 |---|---|---|---|---|
-| `playlists.m3u8_dir` | string | `"{base_library_dir}/Playlists/"` | Directory where `.m3u8` files are written. May be relative to the working directory or absolute. | `SOUNDOME__PLAYLISTS__M3U8_DIR` |
+| `playlists.m3u8_dir` | string | `"{base_library_dir}/.playlists/"` | Output root where `.m3u8` files are grouped by source platform and playlist owner. May be relative to the working directory or absolute. | `SOUNDOME__PLAYLISTS__M3U8_DIR` |
 
 ---
 

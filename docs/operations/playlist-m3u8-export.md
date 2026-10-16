@@ -8,7 +8,7 @@ The feature is always active; no explicit opt-in is required. Only finalized tra
 
 ## Output format
 
-Each file is written as `{playlist name}.m3u8` using UTF-8 encoding. The file name is sanitized so that characters invalid on common operating systems (e.g. `/`, `:`, `*`) are replaced with underscores.
+Each file is written as `{source platform}/{owner}/{playlist name}.m3u8` using UTF-8 encoding. Path separators in the platform, owner, and file name are replaced with underscores. Empty or unavailable owner names are stored under `Unknown`.
 
 ```m3u
 #EXTM3U
@@ -30,12 +30,12 @@ Add a `[playlists]` section to `config.toml` to change the output directory:
 
 ```toml
 [playlists]
-m3u8_dir = "library/Playlists"  # relative to working directory, or absolute
+m3u8_dir = "library/.playlists"  # output root, relative to working directory or absolute
 ```
 
-When this key is absent the output directory defaults to `{general.base_library_dir}/Playlists/`.
+When this key is absent the output root defaults to `{general.base_library_dir}/.playlists/`. Each export is placed below `<source>/<owner>/` within that root.
 
-The directory is created automatically on the first export.
+The root and category directories are created automatically on the first export.
 
 ## When files are regenerated
 
@@ -47,13 +47,13 @@ An `.m3u8` file is written (or overwritten) in two situations:
 
 ## Stale files
 
-When a playlist is deleted from Soundome its `.m3u8` file is **not** removed automatically. Manual cleanup of the output directory is required if a playlist is no longer needed.
+When a playlist is deleted from Soundome its `.m3u8` file is **not** removed automatically. Manual cleanup of the output directory is required if a playlist is no longer needed. Files written by earlier Soundome versions directly under the output root are not moved automatically into the new category folders.
 
 ## Code entry points
 
 | Location | Role |
 |---|---|
-| `packages/organizer/src/playlist_writer.rs` | `write_m3u8` — creates the output dir, sanitizes the file name, writes the M3U8 content |
+| `packages/organizer/src/playlist_writer.rs` | `write_m3u8` — creates platform/owner directories, sanitizes path components, and writes the M3U8 content |
 | `packages/domain/src/services/resources/playlist_service.rs` | `export_m3u8` — loads playlist + tracks from DB, resolves the output dir, calls `write_m3u8` |
 | `packages/domain/src/services/download_service.rs` | Triggers `playlist_service.export_m3u8` after `sync_playlist_from_url` |
 | `apps/server/src/routes/playlists.rs` | `POST /api/playlists/:id/export` route handler |

@@ -30,7 +30,12 @@ impl DieselPlaylistRepository {
 impl PlaylistRepository for DieselPlaylistRepository {
     fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Playlist>> {
         let entities = schema::playlist::table
-            .order(schema::playlist::name.asc())
+            .order((
+                schema::playlist::source.asc(),
+                schema::playlist::owner.asc(),
+                schema::playlist::name.asc(),
+                schema::playlist::id.asc(),
+            ))
             .load::<PlaylistEntity>(conn)
             .map_err(map_error)?;
         Ok(entities
@@ -73,9 +78,17 @@ impl PlaylistRepository for DieselPlaylistRepository {
         Ok(PlaylistEntity::convert_to_domain(created))
     }
 
-    fn update_last_sync(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()> {
+    fn update_sync_metadata(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        owner: Option<&str>,
+    ) -> SoundomeResult<()> {
         diesel::update(schema::playlist::table.filter(schema::playlist::id.eq(id)))
-            .set(schema::playlist::last_sync.eq(Some(chrono::Utc::now().naive_utc())))
+            .set((
+                schema::playlist::last_sync.eq(Some(chrono::Utc::now().naive_utc())),
+                schema::playlist::owner.eq(owner),
+            ))
             .execute(conn)
             .map_err(map_error)?;
         Ok(())
@@ -212,7 +225,12 @@ impl PlaylistRepository for DieselPlaylistRepository {
             query = query.filter(schema::playlist::name.like(like));
         }
         let entities: Vec<PlaylistEntity> = query
-            .order(schema::playlist::name.asc())
+            .order((
+                schema::playlist::source.asc(),
+                schema::playlist::owner.asc(),
+                schema::playlist::name.asc(),
+                schema::playlist::id.asc(),
+            ))
             .limit(q.limit)
             .offset(q.offset)
             .load(conn)

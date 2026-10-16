@@ -14,10 +14,10 @@ The goal is to export Soundome-managed playlists as `.m3u8` files on disk so tha
 
 ## Proposed behavior
 
-After each playlist sync, Soundome regenerates one `.m3u8` file per playlist in a configurable output directory (default: `{library_root}/Playlists/`).
+After each playlist sync, Soundome regenerates one `.m3u8` file per playlist in a configurable output root (default: `{library_root}/.playlists/`).
 
 Each file:
-- is named after the playlist slug (e.g. `My Playlist.m3u8`)
+- is stored under `<platform>/<owner>/` and named after the playlist slug (e.g. `spotify/alice/My Playlist.m3u8`)
 - is fully regenerated from the current playlist state in the database
 - uses absolute paths pointing to the finalized library files
 - contains `#EXTINF` lines with duration and a `{artist} - {title}` display name
@@ -41,10 +41,10 @@ A new optional section in `config.toml`:
 
 ```toml
 [playlists]
-m3u8_dir = "library/Playlists"  # relative to the working directory, or absolute
+m3u8_dir = "library/.playlists"  # output root, relative to the working directory or absolute
 ```
 
-If absent, defaults to `{library_root}/Playlists/`.
+If absent, defaults to `{library_root}/.playlists/`; playlists are categorized below it by source platform and owner. Missing owner metadata uses `Unknown`.
 
 ## Implementation plan
 
@@ -58,7 +58,7 @@ pub fn write_m3u8(playlist: &Playlist, tracks: &[Track], output_dir: &Path) -> S
 
 Responsibility:
 - create `output_dir` if it does not exist
-- derive the file name from the playlist name (sanitize to a safe filesystem name)
+- derive sanitized platform and owner directory names plus the file name from the playlist name
 - write `#EXTM3U` header, then one `#EXTINF` + path pair per track
 - skip tracks with no `file_path` (not yet finalized)
 - overwrite any existing file with the same name

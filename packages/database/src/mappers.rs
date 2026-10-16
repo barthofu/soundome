@@ -343,6 +343,7 @@ impl PlaylistEntity {
             id: Some(entity.id),
             name: entity.name,
             source: Platform::from_str(&entity.source),
+            owner: entity.owner,
             source_url: entity.source_url,
             cover: entity.cover,
         }
@@ -354,6 +355,7 @@ impl NewPlaylistEntity {
         NewPlaylistEntity {
             name: playlist.name.clone(),
             source: playlist.source.as_ref().to_string().to_lowercase(),
+            owner: playlist.owner.clone(),
             source_url: playlist.source_url.clone(),
             cover: playlist.cover.clone(),
             last_sync: Some(chrono::Utc::now().naive_utc()),

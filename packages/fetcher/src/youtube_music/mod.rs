@@ -197,10 +197,12 @@ impl Source for YoutubeMusic {
             .map_err(|_| Error::NotFound("Youtube Music playlist".to_string()))?;
 
         let cover = playlist.thumbnail.first().map(|t| t.url.clone());
+        let owner = playlist.channel.map(|channel| channel.name);
         Ok(Playlist {
             id: None,
             name: playlist.name,
             source: Platform::YoutubeMusic,
+            owner,
             source_url: Some(url.to_string()),
             cover,
         })

@@ -57,7 +57,7 @@ The web app covers:
 
 ## Playlist M3U8 export
 
-After each playlist sync, `PlaylistService::export_m3u8` writes one `.m3u8` file per playlist to a configurable output directory (default: `{base_library_dir}/Playlists/`). This makes playlists visible to external music players such as Navidrome or Jellyfin without requiring Soundome to be running.
+After each playlist sync, `PlaylistService::export_m3u8` writes one `.m3u8` file per playlist to a configurable output root (default: `{base_library_dir}/.playlists/`), grouped as `<platform>/<owner>/<playlist>.m3u8`. This makes playlists visible to external music players such as Navidrome or Jellyfin without requiring Soundome to be running.
 
 The export can also be triggered on demand via `POST /api/playlists/:id/export`.
 

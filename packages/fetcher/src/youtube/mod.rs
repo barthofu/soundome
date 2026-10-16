@@ -195,6 +195,8 @@ impl Source for Youtube {
             id: None,
             name: "YouTube Playlist".to_string(),
             source: Platform::Youtube,
+            // TODO: the current YouTube playlist adapter does not fetch playlist metadata.
+            owner: None,
             source_url: Some(url.to_string()),
             cover: None,
         })

@@ -17,6 +17,8 @@ pub struct PlaylistDto {
     pub id: i32,
     pub name: String,
     pub source: String,
+    #[serde(default)]
+    pub owner: Option<String>,
     pub source_url: Option<String>,
     pub cover: Option<String>,
 }

@@ -352,7 +352,12 @@ pub trait PlaylistRepository: Send + Sync {
         url: &str,
     ) -> SoundomeResult<Option<Playlist>>;
     fn create(&self, conn: &mut SqliteConnection, playlist: &Playlist) -> SoundomeResult<Playlist>;
-    fn update_last_sync(&self, conn: &mut SqliteConnection, id: i32) -> SoundomeResult<()>;
+    fn update_sync_metadata(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        owner: Option<&str>,
+    ) -> SoundomeResult<()>;
     /// Link a track to a playlist. Silently ignores duplicate entries.
     fn add_track(
         &self,

@@ -109,7 +109,8 @@ impl Source for Spotify {
         // Spotify omits both `items` and `tracks` from the response (happens for
         // non-owned playlists in development mode after the February 2026 API change).
         // We bypass rspotify's deserialization entirely and call the API directly with
-        // `fields=id,name,images` so we only parse the fields we actually need.
+        // `fields=id,name,images,owner(display_name,id)` so we only parse the
+        // fields needed to identify and categorize the playlist.
         //
         // Note: rspotify is compiled with `client-ureq` (sync), so `token` is a
         // `std::sync::Mutex`, not an async one.
@@ -137,7 +138,7 @@ impl Source for Spotify {
         let response = http
             .get(format!("https://api.spotify.com/v1/playlists/{}", id.id()))
             .header("Authorization", format!("Bearer {}", access_token))
-            .query(&[("fields", "id,name,images")])
+            .query(&[("fields", "id,name,images,owner(display_name,id)")])
             .send()
             .await
             .map_err(|e| {
@@ -158,6 +159,12 @@ impl Source for Spotify {
         struct PlaylistMeta {
             name: String,
             images: Option<Vec<ImageRef>>,
+            owner: Option<PlaylistOwner>,
+        }
+        #[derive(serde::Deserialize)]
+        struct PlaylistOwner {
+            display_name: Option<String>,
+            id: Option<String>,
         }
         #[derive(serde::Deserialize)]
         struct ImageRef {
@@ -175,11 +182,18 @@ impl Source for Spotify {
         let cover = meta
             .images
             .and_then(|imgs| imgs.into_iter().next().map(|img| img.url));
+        let owner = meta.owner.and_then(|owner| {
+            owner
+                .display_name
+                .filter(|name| !name.trim().is_empty())
+                .or(owner.id)
+        });
 
         Ok(Playlist {
             id: None,
             name: meta.name,
             source: Platform::Spotify,
+            owner,
             source_url: Some(url.to_string()),
             cover,
         })

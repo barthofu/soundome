@@ -180,6 +180,7 @@ export interface LibraryPlaylistDto {
   id: number;
   name: string;
   source: string;
+  owner: string | null;
   source_url: string | null;
   cover: string | null;
 }

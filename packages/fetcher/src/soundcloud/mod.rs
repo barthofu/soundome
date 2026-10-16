@@ -429,10 +429,19 @@ impl Source for Soundcloud {
             })?;
 
         let cover = playlist.album_playlist.artwork_url.clone();
+        let owner = playlist
+            .user
+            .user
+            .full_name
+            .trim()
+            .is_empty()
+            .then(|| playlist.user.user.username.clone())
+            .unwrap_or_else(|| playlist.user.user.full_name.clone());
         Ok(Playlist {
             id: None,
             name: playlist.album_playlist.title.clone(),
             source: Platform::SoundCloud,
+            owner: Some(owner),
             source_url: Some(url.to_string()),
             cover,
         })

@@ -1,6 +1,7 @@
 # Todo
 
 ## Features
+- [x] Catégoriser les playlists par user (que ce soit dans l'UI ou dans la base de données)
 - [ ] (web) Let edit the artists of an album
 - [ ] Add "search song" feature to download a single track by name/artist/album
 - [ ] Button to fetch all the missing icons of the artists
