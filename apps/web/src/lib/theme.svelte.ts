@@ -1,12 +1,56 @@
-export type Theme = 'light' | 'dark';
-export type ThemePreference = 'auto' | 'light' | 'dark';
+export type Theme =
+  | 'light'
+  | 'dark'
+  | 'nord'
+  | 'poimandres'
+  | 'github-legacy'
+  | 'discord'
+  | 'spotify'
+  | 'soundcloud-dark';
+
+export type ThemePreference = 'auto' | Theme;
+
+export interface ThemeMeta {
+  id: Theme;
+  label: string;
+  scheme: 'light' | 'dark';
+  swatches: readonly [string, string, string];
+}
+
+export const THEMES: readonly ThemeMeta[] = [
+  { id: 'dark', label: 'Dark', scheme: 'dark', swatches: ['#000000', '#19191b', '#a86af4'] },
+  { id: 'light', label: 'Light', scheme: 'light', swatches: ['#ffffff', '#f5f5f5', '#7438dc'] },
+  { id: 'nord', label: 'Nord', scheme: 'dark', swatches: ['#2e3440', '#3b4252', '#88c0d0'] },
+  { id: 'poimandres', label: 'Poimandres', scheme: 'dark', swatches: ['#1b1e28', '#252b37', '#5de4c7'] },
+  { id: 'github-legacy', label: 'GitHub (Legacy)', scheme: 'light', swatches: ['#ffffff', '#f6f8fa', '#0366d6'] },
+  { id: 'discord', label: 'Discord', scheme: 'dark', swatches: ['#313338', '#2b2d31', '#5865f2'] },
+  { id: 'spotify', label: 'Spotify', scheme: 'dark', swatches: ['#121212', '#282828', '#1db954'] },
+  { id: 'soundcloud-dark', label: 'SoundCloud Dark', scheme: 'dark', swatches: ['#111111', '#1f1f1f', '#ff5500'] },
+];
+
+const THEME_IDS = new Set<string>(THEMES.map((t) => t.id));
+const THEME_SCHEME = new Map<Theme, 'light' | 'dark'>(THEMES.map((t) => [t.id, t.scheme]));
+const THEME_LABELS = new Map<Theme, string>(THEMES.map((t) => [t.id, t.label]));
+
+export function isTheme(value: string | null | undefined): value is Theme {
+  return value != null && THEME_IDS.has(value);
+}
+
+export function getThemeLabel(pref: ThemePreference): string {
+  if (pref === 'auto') return 'Auto';
+  return THEME_LABELS.get(pref) ?? pref;
+}
+
+export function isLightTheme(t: Theme): boolean {
+  return THEME_SCHEME.get(t) === 'light';
+}
 
 const STORAGE_KEY = 'soundome:theme:v1';
 
 function readStoredPreference(): ThemePreference {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'auto') return raw;
+    if (raw === 'auto' || isTheme(raw)) return raw;
   } catch {
     // ignore storage errors (e.g. private browsing restrictions)
   }
@@ -14,7 +58,7 @@ function readStoredPreference(): ThemePreference {
 }
 
 function resolveTheme(pref: ThemePreference, now = new Date()): Theme {
-  if (pref === 'light' || pref === 'dark') return pref;
+  if (pref !== 'auto') return pref;
   // Local daylight picks the theme: light 07:00–19:00, dark otherwise.
   const hour = now.getHours();
   return hour >= 7 && hour < 19 ? 'light' : 'dark';
@@ -24,10 +68,9 @@ const initialPreference = readStoredPreference();
 
 // Seeded by the pre-paint script in index.html; observeTheme keeps it current.
 export const theme = $state<{ current: Theme; preference: ThemePreference }>({
-  current:
-    document.documentElement.dataset.theme === 'light' || document.documentElement.dataset.theme === 'dark'
-      ? (document.documentElement.dataset.theme as Theme)
-      : resolveTheme(initialPreference),
+  current: isTheme(document.documentElement.dataset.theme)
+    ? document.documentElement.dataset.theme
+    : resolveTheme(initialPreference),
   preference: initialPreference,
 });
 
@@ -43,7 +86,7 @@ function applyTheme(now = new Date()): void {
   }
   document
     .querySelector('meta[name="apple-mobile-web-app-status-bar-style"]')
-    ?.setAttribute('content', theme.current === 'light' ? 'default' : 'black-translucent');
+    ?.setAttribute('content', isLightTheme(theme.current) ? 'default' : 'black-translucent');
 }
 
 export function setThemePreference(pref: ThemePreference): void {
@@ -65,8 +108,9 @@ export function setThemePreference(pref: ThemePreference): void {
 }
 
 export function cycleTheme(): void {
-  const next: ThemePreference =
-    theme.preference === 'auto' ? 'light' : theme.preference === 'light' ? 'dark' : 'auto';
+  const order: ThemePreference[] = ['auto', ...THEMES.map((t) => t.id)];
+  const idx = order.indexOf(theme.preference);
+  const next = order[(idx + 1) % order.length];
   setThemePreference(next);
 }
 

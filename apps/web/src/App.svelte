@@ -12,6 +12,7 @@
   import Search from './pages/Search.svelte';
   import DataQuality from './pages/DataQuality.svelte';
   import HelpModal from './lib/HelpModal.svelte';
+  import ThemeModal from './lib/ThemeModal.svelte';
   import PWAUpdatePrompt from './components/PWAUpdatePrompt.svelte';
   import InstallPrompt from './components/InstallPrompt.svelte';
   import AudioPlayer from './lib/AudioPlayer.svelte';
@@ -19,7 +20,7 @@
   import BrandMark from './lib/BrandMark.svelte';
   import PixelCover from './lib/PixelCover.svelte';
   import { observeViewport } from './lib/viewport';
-  import { observeTheme, theme, cycleTheme } from './lib/theme.svelte';
+  import { observeTheme, theme, getThemeLabel, isLightTheme } from './lib/theme.svelte';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
   import {
@@ -34,6 +35,7 @@
   let page: Page = $state('library');
   let activeTasksCount = $state(0);
   let helpOpen = $state(false);
+  let themeOpen = $state(false);
   let version = $state('');
   let moreOpen = $state(false);
   let moreTrigger: HTMLButtonElement | undefined;
@@ -186,11 +188,9 @@
   ];
 
   const themeIcon = $derived(
-    theme.preference === 'light' ? 'sun' : theme.preference === 'dark' ? 'moon' : 'clock',
+    theme.preference === 'auto' ? 'clock' : isLightTheme(theme.current) ? 'sun' : 'moon',
   );
-  const themeLabel = $derived(
-    theme.preference === 'light' ? 'Light' : theme.preference === 'dark' ? 'Dark' : 'Auto',
-  );
+  const themeLabel = $derived(getThemeLabel(theme.preference));
 </script>
 
 <div class="app-shell">
@@ -272,9 +272,9 @@
       {/each}
       <button
         class="nav-item"
-        onclick={cycleTheme}
-        aria-label="Theme: {themeLabel} (click to switch)"
-        title="Switch theme (Auto / Light / Dark)"
+        onclick={() => (themeOpen = true)}
+        aria-label="Theme: {themeLabel} (click to choose)"
+        title="Choose theme"
       >
         <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>
         <span class="nav-text">Theme</span>
@@ -337,6 +337,7 @@
 </div>
 
 <HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
+<ThemeModal open={themeOpen} onClose={() => (themeOpen = false)} />
 <PWAUpdatePrompt />
 
 {#if moreOpen}
@@ -371,8 +372,8 @@
     </button>
     <button
       class="more-item"
-      onclick={cycleTheme}
-      aria-label="Theme: {themeLabel} (tap to switch)"
+      onclick={() => { themeOpen = true; moreOpen = false; }}
+      aria-label="Theme: {themeLabel} (tap to choose)"
     >
       <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>Theme
       <span class="more-value">{themeLabel}</span>

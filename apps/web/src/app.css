@@ -144,6 +144,258 @@ html {
   --rim: inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 
+/* Nord: Polar Night surfaces, Snow Storm ink, Frost cyan/blue, Aurora signals. */
+:root[data-theme='nord'] {
+  color-scheme: dark;
+  --bg: #2e3440;
+  --panel: #272c36;
+  --surface: #3b4252;
+  --surface-2: #434c5e;
+  --border-soft: rgba(216, 222, 233, 0.08);
+  --border: rgba(216, 222, 233, 0.12);
+  --border-strong: rgba(216, 222, 233, 0.18);
+  --border-heavy: rgba(216, 222, 233, 0.28);
+  --text-bright: #eceff4;
+  --text: #e5e9f0;
+  --muted: #b8c2d1;
+  --muted-2: #9aa5b8;
+  --text-disabled: #616e88;
+
+  --accent: #88c0d0;
+  --accent-2: #8fbcbb;
+  --accent-strong: #88c0d0;
+  --on-accent: #2e3440;
+  --live: #81a1c1;
+  --live-2: #5e81ac;
+  --on-live: #2e3440;
+  --brand-warm: #d08770;
+
+  --success: #a3be8c;
+  --on-success: #2e3440;
+  --warning: #ebcb8b;
+  --on-warning: #2e3440;
+  --error: #bf616a;
+  --on-error: #eceff4;
+
+  --overlay: rgba(25, 29, 36, 0.72);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px -18px rgba(0, 0, 0, 0.65);
+  --float: #3b4252;
+  --float-border: rgba(216, 222, 233, 0.18);
+  --float-shadow: inset 0 1px 0 rgba(236, 239, 244, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.55);
+  --rim: inset 0 1px 0 rgba(236, 239, 244, 0.06);
+}
+
+/* Poimandres: deep slate ground, mint teal selection, ice blue live signal. */
+:root[data-theme='poimandres'] {
+  color-scheme: dark;
+  --bg: #1b1e28;
+  --panel: #171922;
+  --surface: #252b37;
+  --surface-2: #303340;
+  --border-soft: rgba(166, 172, 205, 0.08);
+  --border: rgba(166, 172, 205, 0.12);
+  --border-strong: rgba(166, 172, 205, 0.18);
+  --border-heavy: rgba(166, 172, 205, 0.28);
+  --text-bright: #ffffff;
+  --text: #e4f0fb;
+  --muted: #a6accd;
+  --muted-2: #767c9d;
+  --text-disabled: #506477;
+
+  --accent: #5de4c7;
+  --accent-2: #5fb3a1;
+  --accent-strong: #5de4c7;
+  --on-accent: #1b1e28;
+  --live: #89ddff;
+  --live-2: #add7ff;
+  --on-live: #1b1e28;
+  --brand-warm: #f087bd;
+
+  --success: #5de4c7;
+  --on-success: #1b1e28;
+  --warning: #fffac2;
+  --on-warning: #1b1e28;
+  --error: #d0679d;
+  --on-error: #1b1e28;
+
+  --overlay: rgba(13, 15, 20, 0.74);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px -18px rgba(0, 0, 0, 0.8);
+  --float: #252b37;
+  --float-border: rgba(166, 172, 205, 0.18);
+  --float-shadow: inset 0 1px 0 rgba(228, 240, 251, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+  --rim: inset 0 1px 0 rgba(228, 240, 251, 0.06);
+}
+
+/* GitHub (Legacy): classic white ground, cool gray panels, Primer blue. */
+:root[data-theme='github-legacy'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --panel: #f6f8fa;
+  --surface: #f1f3f5;
+  --surface-2: #e1e4e8;
+  --border-soft: rgba(27, 31, 35, 0.07);
+  --border: rgba(27, 31, 35, 0.11);
+  --border-strong: rgba(27, 31, 35, 0.16);
+  --border-heavy: rgba(27, 31, 35, 0.25);
+  --text-bright: #1b1f23;
+  --text: #24292e;
+  --muted: #586069;
+  --muted-2: #6a737d;
+  --text-disabled: #959da5;
+
+  --accent: #0366d6;
+  --accent-2: #005cc5;
+  --accent-strong: #0366d6;
+  --on-accent: #ffffff;
+  --live: #2188ff;
+  --live-2: #6f42c1;
+  --on-live: #ffffff;
+  --brand-warm: #e36209;
+
+  --success: #22863a;
+  --on-success: #ffffff;
+  --warning: #b08800;
+  --on-warning: #ffffff;
+  --error: #cb2431;
+  --on-error: #ffffff;
+
+  --overlay: rgba(27, 31, 35, 0.35);
+  --shadow-sm: 0 1px 2px rgba(27, 31, 35, 0.06);
+  --shadow: 0 1px 2px rgba(27, 31, 35, 0.06), 0 12px 32px -18px rgba(27, 31, 35, 0.22);
+  --float: #ffffff;
+  --float-border: rgba(27, 31, 35, 0.15);
+  --float-shadow: 0 24px 60px -12px rgba(27, 31, 35, 0.2);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+/* Discord: ash charcoal surfaces, Blurple accent, sky cyan live signal. */
+:root[data-theme='discord'] {
+  color-scheme: dark;
+  --bg: #313338;
+  --panel: #2b2d31;
+  --surface: #383a40;
+  --surface-2: #404249;
+  --border-soft: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-heavy: rgba(255, 255, 255, 0.22);
+  --text-bright: #ffffff;
+  --text: #dbdee1;
+  --muted: #b5bac1;
+  --muted-2: #949ba4;
+  --text-disabled: #5c6069;
+
+  --accent: #5865f2;
+  --accent-2: #7983f5;
+  --accent-strong: #5865f2;
+  --on-accent: #ffffff;
+  --live: #00a8fc;
+  --live-2: #5865f2;
+  --on-live: #ffffff;
+  --brand-warm: #f23f43;
+
+  --success: #23a55a;
+  --on-success: #ffffff;
+  --warning: #f0b232;
+  --on-warning: #1e1f22;
+  --error: #f23f43;
+  --on-error: #ffffff;
+
+  --overlay: rgba(15, 16, 18, 0.72);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 12px 32px -18px rgba(0, 0, 0, 0.65);
+  --float: #2b2d31;
+  --float-border: rgba(255, 255, 255, 0.14);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 60px -12px rgba(0, 0, 0, 0.6);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Spotify: deep charcoal ground, elevated dark cards, signature green. */
+:root[data-theme='spotify'] {
+  color-scheme: dark;
+  --bg: #121212;
+  --panel: #0a0a0a;
+  --surface: #181818;
+  --surface-2: #282828;
+  --border-soft: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-heavy: rgba(255, 255, 255, 0.24);
+  --text-bright: #ffffff;
+  --text: #f0f0f0;
+  --muted: #b3b3b3;
+  --muted-2: #8c8c8c;
+  --text-disabled: #535353;
+
+  --accent: #1db954;
+  --accent-2: #1ed760;
+  --accent-strong: #1db954;
+  --on-accent: #000000;
+  --live: #1ed760;
+  --live-2: #2e77d0;
+  --on-live: #000000;
+  --brand-warm: #f59b23;
+
+  --success: #1ed760;
+  --on-success: #000000;
+  --warning: #ffa42b;
+  --on-warning: #000000;
+  --error: #f15e6c;
+  --on-error: #000000;
+
+  --overlay: rgba(0, 0, 0, 0.74);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --float: #242424;
+  --float-border: rgba(255, 255, 255, 0.14);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* SoundCloud Dark: carbon black surfaces, signature #ff5500 orange. */
+:root[data-theme='soundcloud-dark'] {
+  color-scheme: dark;
+  --bg: #111111;
+  --panel: #161616;
+  --surface: #1f1f1f;
+  --surface-2: #2b2b2b;
+  --border-soft: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-heavy: rgba(255, 255, 255, 0.24);
+  --text-bright: #ffffff;
+  --text: #f2f2f2;
+  --muted: #b3b3b3;
+  --muted-2: #888888;
+  --text-disabled: #525252;
+
+  --accent: #ff5500;
+  --accent-2: #ff7733;
+  --accent-strong: #ff5500;
+  --on-accent: #000000;
+  --live: #ff7733;
+  --live-2: #ff5500;
+  --on-live: #000000;
+  --brand-warm: #ff5500;
+
+  --success: #4ade80;
+  --on-success: #0a0a0a;
+  --warning: #f5b04a;
+  --on-warning: #0a0a0a;
+  --error: #f4554a;
+  --on-error: #0a0a0a;
+
+  --overlay: rgba(0, 0, 0, 0.74);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --float: #1f1f1f;
+  --float-border: rgba(255, 255, 255, 0.14);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
 @media (max-width: 860px), (hover: none) and (pointer: coarse) {
   :root {
     --space-page: 16px;

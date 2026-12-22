@@ -1679,7 +1679,8 @@
   }
   /* By day the art halo rises past the sheet's top edge; fade it into the page
      colour (which the white status bar also uses) instead of cutting it off. */
-  :global([data-theme='light']) .np-head::before {
+  :global([data-theme='light']) .np-head::before,
+  :global([data-theme='github-legacy']) .np-head::before {
     content: '';
     position: absolute;
     z-index: -1;

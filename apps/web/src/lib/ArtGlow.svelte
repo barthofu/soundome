@@ -50,7 +50,8 @@
   }
   /* On paper dissolving cells read as a transparency checkerboard, so by day the
      same downsampled cover becomes a faint, soft wash of its colors instead. */
-  :global([data-theme='light']) .art-glow {
+  :global([data-theme='light']) .art-glow,
+  :global([data-theme='github-legacy']) .art-glow {
     opacity: 0.4;
     image-rendering: auto;
     filter: blur(36px) saturate(1.5);
