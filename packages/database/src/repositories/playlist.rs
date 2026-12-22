@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use domain::ports::repositories::{Page, PlaylistQuery, PlaylistRepository};
+use domain::ports::repositories::{
+    Page, PlaylistFilterOptions, PlaylistQuery, PlaylistRepository,
+};
 
 use diesel::prelude::*;
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SqliteConnection};
@@ -217,12 +219,34 @@ impl PlaylistRepository for DieselPlaylistRepository {
             let like = format!("%{}%", term);
             count_q = count_q.filter(schema::playlist::name.like(like));
         }
+        if let Some(source) = &q.source {
+            count_q = count_q.filter(schema::playlist::source.eq(source));
+        }
+        if let Some(owner) = &q.owner {
+            if owner == "__none__" {
+                count_q = count_q
+                    .filter(schema::playlist::owner.is_null().or(schema::playlist::owner.eq("")));
+            } else {
+                count_q = count_q.filter(schema::playlist::owner.eq(owner));
+            }
+        }
         let total: i64 = count_q.count().get_result(conn).map_err(map_error)?;
 
         let mut query = schema::playlist::table.into_boxed();
         if let Some(term) = &q.search {
             let like = format!("%{}%", term);
             query = query.filter(schema::playlist::name.like(like));
+        }
+        if let Some(source) = &q.source {
+            query = query.filter(schema::playlist::source.eq(source));
+        }
+        if let Some(owner) = &q.owner {
+            if owner == "__none__" {
+                query = query
+                    .filter(schema::playlist::owner.is_null().or(schema::playlist::owner.eq("")));
+            } else {
+                query = query.filter(schema::playlist::owner.eq(owner));
+            }
         }
         let entities: Vec<PlaylistEntity> = query
             .order((
@@ -241,6 +265,47 @@ impl PlaylistRepository for DieselPlaylistRepository {
             .map(PlaylistEntity::convert_to_domain)
             .collect();
         Ok(Page { items, total })
+    }
+
+    fn get_filter_options(
+        &self,
+        conn: &mut SqliteConnection,
+        source: Option<&str>,
+    ) -> SoundomeResult<PlaylistFilterOptions> {
+        let sources: Vec<String> = schema::playlist::table
+            .select(schema::playlist::source)
+            .distinct()
+            .order(schema::playlist::source.asc())
+            .load(conn)
+            .map_err(map_error)?;
+
+        let mut owners_q = schema::playlist::table.into_boxed();
+        if let Some(src) = source {
+            owners_q = owners_q.filter(schema::playlist::source.eq(src));
+        }
+        let raw_owners: Vec<Option<String>> = owners_q
+            .select(schema::playlist::owner)
+            .distinct()
+            .order(schema::playlist::owner.asc())
+            .load(conn)
+            .map_err(map_error)?;
+
+        let mut has_unknown_owner = false;
+        let mut owners = Vec::new();
+        for owner in raw_owners {
+            match owner.as_deref().map(str::trim) {
+                Some(s) if !s.is_empty() => owners.push(s.to_string()),
+                _ => has_unknown_owner = true,
+            }
+        }
+        owners.sort();
+        owners.dedup();
+
+        Ok(PlaylistFilterOptions {
+            sources,
+            owners,
+            has_unknown_owner,
+        })
     }
 
     fn find_position_issues(

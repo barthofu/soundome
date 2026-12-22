@@ -47,6 +47,15 @@ impl PlaylistService {
         self.playlist_repo.get_page(conn, query)
     }
 
+    /// Distinct sources and owners available for filtering playlists.
+    pub fn get_filter_options(
+        &self,
+        conn: &mut SqliteConnection,
+        source: Option<&str>,
+    ) -> shared::types::SoundomeResult<crate::ports::repositories::PlaylistFilterOptions> {
+        self.playlist_repo.get_filter_options(conn, source)
+    }
+
     pub fn get_by_id(
         &self,
         conn: &mut SqliteConnection,

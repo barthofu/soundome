@@ -110,6 +110,15 @@ pub struct PlaylistQuery {
     pub offset: i64,
     pub limit: i64,
     pub search: Option<String>,
+    pub source: Option<String>,
+    pub owner: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaylistFilterOptions {
+    pub sources: Vec<String>,
+    pub owners: Vec<String>,
+    pub has_unknown_owner: bool,
 }
 
 /// Lightweight `(id, name)` pair used by the duplicate-detection ("find similar")
@@ -411,6 +420,12 @@ pub trait PlaylistRepository: Send + Sync {
         conn: &mut SqliteConnection,
         query: PlaylistQuery,
     ) -> SoundomeResult<Page<Playlist>>;
+    /// Distinct sources and owners available for filtering playlists.
+    fn get_filter_options(
+        &self,
+        conn: &mut SqliteConnection,
+        source: Option<&str>,
+    ) -> SoundomeResult<PlaylistFilterOptions>;
     /// Lists playlists with missing or duplicate junction-table positions.
     fn find_position_issues(
         &self,
