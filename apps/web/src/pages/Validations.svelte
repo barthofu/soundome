@@ -2,6 +2,10 @@
   import { getPendingValidations, approveValidation, rejectValidation } from '../lib/api';
   import TrackCard from '../lib/TrackCard.svelte';
   import type { PendingValidationDto, PatchValidationBody } from '../lib/types';
+  import { flip } from 'svelte/animate';
+
+  const reduce =
+    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   interface Props {
     onDownloaded?: () => void;
@@ -64,6 +68,8 @@
   });
 
   // ── Handlers ──────────────────────────────────────────────────────────────
+  // These throw on failure; the per-card StatefulButton catches it to show its
+  // error state and inline reason, so there is no page-level alert box.
   async function handleApprove(id: number, patch: PatchValidationBody) {
     await approveValidation(id, patch);
     tracks = tracks.filter((t) => t.id !== id);
@@ -78,21 +84,53 @@
 </script>
 
 <div class="validations-page">
-  <header class="page-header">
-    <h1>Validations</h1>
-    <button onclick={load} disabled={loading}>
-      {loading ? 'Loading…' : 'Refresh'}
+  <header class="page-head">
+    <div class="header-text">
+      <h1>Validations</h1>
+      {#if !loading && !error}
+        <p class="page-meta">{tracks.length} to review</p>
+      {/if}
+      <p class="lede">
+        Tracks that need a human decision before they're filed. Review the metadata, then approve or
+        reject each candidate.
+      </p>
+    </div>
+    <button class="btn-secondary refresh-btn" onclick={load} disabled={loading}>
+      {#if loading}
+        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading
+      {:else}
+        <i class="pxi pxi-refresh" aria-hidden="true"></i>Refresh
+      {/if}
     </button>
   </header>
 
   {#if loading}
-    <p class="status">Loading…</p>
+    <ul class="skeleton-list" aria-hidden="true">
+      {#each { length: 4 } as _}
+        <li class="skeleton-row">
+          <div class="sk-cover"></div>
+          <div class="sk-lines">
+            <span class="sk sk-title"></span>
+            <span class="sk sk-sub"></span>
+          </div>
+        </li>
+      {/each}
+    </ul>
   {:else if error}
-    <p class="status error">{error}</p>
+    <div class="callout callout-error" role="alert">
+      <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+      <div class="callout-body">
+        <strong>Couldn't load validations.</strong>
+        <span>{error}</span>
+      </div>
+    </div>
   {:else if tracks.length === 0}
-    <p class="status empty">No pending validations 🎉</p>
+    <div class="empty">
+      <i class="pxi pxi-check" aria-hidden="true"></i>
+      <p class="empty-title">All caught up</p>
+      <p class="empty-hint">Nothing needs your review right now.</p>
+    </div>
   {:else}
-    <!-- Tabs -->
     <div class="tabs" role="tablist">
       <button
         role="tab"
@@ -101,9 +139,9 @@
         onclick={() => { activeTab = 'partial'; search = ''; }}
         aria-selected={activeTab === 'partial'}
       >
-        Partial Match
+        Partial match
         {#if partialTracks.length > 0}
-          <span class="tab-badge">{partialTracks.length}</span>
+          <span class="tab-count tab-count--warning">{partialTracks.length}</span>
         {/if}
       </button>
       <button
@@ -113,9 +151,9 @@
         onclick={() => { activeTab = 'no_match'; search = ''; }}
         aria-selected={activeTab === 'no_match'}
       >
-        No Match
+        No match
         {#if noMatchTracks.length > 0}
-          <span class="tab-badge">{noMatchTracks.length}</span>
+          <span class="tab-count">{noMatchTracks.length}</span>
         {/if}
       </button>
       <button
@@ -127,43 +165,50 @@
       >
         Errors
         {#if drmTracks.length > 0}
-          <span class="tab-badge tab-badge--red">{drmTracks.length}</span>
+          <span class="tab-count tab-count--error">{drmTracks.length}</span>
         {/if}
       </button>
     </div>
 
-    <!-- Tab description -->
-    <p class="tab-desc">
+    <p class="tab-hint">
       {#if activeTab === 'partial'}
-        A metadata provider found a likely match, but confidence was not high enough for automatic approval. Review the candidates and confirm or correct.
+        Confidence was below the auto-approve threshold. Confirm the top match or pick a candidate.
       {:else if activeTab === 'no_match'}
-        No metadata match was found automatically. Edit the metadata manually before approving.
+        No match was found automatically. Edit the metadata, then approve.
       {:else}
-        SoundCloud track is DRM-protected and could not be downloaded. Find the matching YouTube video and select it as the audio source.
+        DRM-protected on SoundCloud. Pick the matching YouTube source to download.
       {/if}
     </p>
 
-    <!-- Search -->
     {#if activeTracks.length > 0}
-      <div class="search-bar">
-        <input
-          type="text"
-          placeholder="Filter by title, artist, album…"
-          bind:value={search}
-        />
+      <div class="filter-row">
+        <div class="search-field">
+          <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
+          <input
+            type="text"
+            placeholder="Filter by title, artist, album…"
+            bind:value={search}
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Filter validations"
+          />
+        </div>
+        <p class="list-count">
+          {filteredTracks.length} / {activeTracks.length} track{activeTracks.length > 1 ? 's' : ''}
+        </p>
       </div>
     {/if}
 
-    <!-- Track list -->
     {#if activeTracks.length === 0}
-      <p class="status empty">Nothing here 🎉</p>
+      <div class="empty">
+        <i class="pxi pxi-check" aria-hidden="true"></i>
+        <p class="empty-title">Nothing here</p>
+        <p class="empty-hint">No tracks in this category.</p>
+      </div>
     {:else}
-      <p class="count">
-        {filteredTracks.length} / {activeTracks.length} track{activeTracks.length > 1 ? 's' : ''}
-      </p>
       <ul class="track-list" role="list">
         {#each filteredTracks as track (track.id)}
-          <li>
+          <li animate:flip={{ duration: reduce ? 0 : 220 }}>
             <TrackCard {track} onApprove={handleApprove} onReject={handleReject} />
           </li>
         {/each}
@@ -174,161 +219,171 @@
 
 <style>
   .validations-page {
-    max-width: 820px;
-    margin: 0 auto;
-    padding: 2rem 1rem;
-  }
-
-  .page-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 1.5rem;
-  }
-
-  h1 {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin: 0;
-  }
-
-  button {
-    padding: 0.4rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-    cursor: pointer;
-    font-size: 0.875rem;
-    color: inherit;
-  }
-
-  button:hover:not(:disabled) {
-    background: var(--surface-2);
-  }
-
-  button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  /* ── Tabs ── */
-
-  .tabs {
-    display: flex;
-    gap: 0.25rem;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 1rem;
-  }
-
-  .tab {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.5rem 1rem;
-    border: none;
-    border-bottom: 2px solid transparent;
-    border-radius: 0;
-    background: none;
-    color: var(--muted);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    margin-bottom: -1px;
-    transition: color 0.15s, border-color 0.15s;
-  }
-
-  .tab:hover:not(:disabled) {
-    background: none;
-    color: var(--text);
-  }
-
-  .tab.active {
-    color: var(--text);
-    border-bottom-color: var(--accent);
-    background: none;
-  }
-
-  .tab-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    background: var(--surface-2);
-    color: var(--muted);
-    font-size: 0.68rem;
-    font-weight: 700;
-    border-radius: 9px;
-  }
-
-  .tab.active .tab-badge {
-    background: var(--accent-muted, rgba(99, 102, 241, 0.18));
-    color: var(--accent);
-  }
-
-  .tab-badge--red {
-    background: rgba(220, 38, 38, 0.12);
-    color: #dc2626;
-  }
-
-  /* ── Tab description ── */
-
-  .tab-desc {
-    font-size: 0.8rem;
-    color: var(--muted);
-    margin: 0 0 1rem 0;
-    line-height: 1.5;
-  }
-
-  /* ── Search ── */
-
-  .search-bar {
-    margin-bottom: 1rem;
-  }
-
-  .search-bar input {
     width: 100%;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-    font-size: 0.875rem;
-    color: inherit;
     box-sizing: border-box;
+    padding: var(--space-page);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
   }
 
-  .search-bar input::placeholder {
-    color: var(--muted);
+  /* ── Header ──────────────────────────────────────────────────────────── */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
   }
-
-  /* ── Status ── */
-
-  .status {
-    text-align: center;
-    color: var(--muted);
-    padding: 3rem 0;
+  .header-text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 68ch;
+  }
+  h1 {
     margin: 0;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
   }
-
-  .status.error {
-    color: var(--error, #dc2626);
+  @media (min-width: 768px) {
+    h1 { font-size: 32px; }
   }
-
-  .count {
-    font-size: 0.875rem;
+  .page-meta {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-2);
+  }
+  .lede {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.45;
     color: var(--muted);
-    margin-bottom: 1rem;
+  }
+  .refresh-btn { flex-shrink: 0; }
+
+  /* ── Tabs (global .tabs) ─────────────────────────────────────────────── */
+  .tabs { margin-bottom: 0; }
+  .tab-count {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    color: var(--muted-2);
+  }
+  .tab-count--warning { color: var(--warning); }
+  .tab-count--error { color: var(--error); }
+
+  .tab-hint {
+    margin: 0;
+    max-width: 72ch;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--muted);
   }
 
-  /* ── List ── */
+  /* ── Filter ──────────────────────────────────────────────────────────── */
+  .filter-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .search-field {
+    position: relative;
+    flex: 1 1 260px;
+    min-width: 0;
+    max-width: 420px;
+  }
+  .field-icon {
+    position: absolute;
+    top: 50%;
+    left: 12px;
+    margin-top: -8px;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--muted-2);
+    pointer-events: none;
+    transition: color var(--motion-fast) var(--ease-out);
+  }
+  .search-field:focus-within .field-icon { color: var(--accent); }
+  .search-field input {
+    min-height: 40px;
+    padding-left: 36px;
+  }
+  .list-count {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-2);
+  }
 
+  /* ── List ────────────────────────────────────────────────────────────── */
   .track-list {
     list-style: none;
     padding: 0;
     margin: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 12px;
+  }
+
+  /* ── Loading skeleton ────────────────────────────────────────────────── */
+  .skeleton-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .skeleton-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+  }
+  .sk-cover {
+    flex-shrink: 0;
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-control);
+    background: var(--surface-2);
+    animation: sk-pulse 1.3s steps(4) infinite;
+  }
+  .sk-lines {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .sk {
+    display: block;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--surface-2);
+    animation: sk-pulse 1.3s steps(4) infinite;
+  }
+  .sk-title { width: 42%; }
+  .sk-sub { width: 26%; height: 8px; }
+  @keyframes sk-pulse {
+    50% { opacity: 0.45; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sk,
+    .sk-cover { animation: none; }
+  }
+
+  @media (max-width: 640px) {
+    .page-head { flex-direction: column; }
+  }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .search-field { max-width: none; flex-basis: 100%; }
+    .search-field input { min-height: 44px; }
   }
 </style>

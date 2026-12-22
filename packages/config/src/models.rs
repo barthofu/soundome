@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -24,6 +26,69 @@ pub struct Config {
     pub downloader: DownloaderConfig,
 }
 
+impl Config {
+    /// Where the SoundCloud `oauth_token` cookie submitted through the UI is
+    /// stored. Kept next to the database so it survives restarts and lands on
+    /// the same mounted volume in Docker.
+    pub fn soundcloud_cookies_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("soundcloud_cookies.txt")
+    }
+
+    /// The file to hand yt-dlp via `--cookies`, if any.
+    ///
+    /// An explicit `downloader.cookies_file` always wins: an operator who
+    /// mounted a full browser cookie jar should not have it silently replaced
+    /// by a token pasted into the UI.
+    pub fn resolved_cookies_file(&self) -> Option<PathBuf> {
+        if let Some(explicit) = self.downloader.cookies_file.as_deref() {
+            return Some(PathBuf::from(explicit));
+        }
+        let stored = self.soundcloud_cookies_path();
+        stored.is_file().then_some(stored)
+    }
+
+    /// Where Spotify app credentials submitted through the UI are stored.
+    /// Kept beside the SoundCloud session for the same reasons.
+    pub fn spotify_credentials_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("spotify_credentials.json")
+    }
+
+    /// Directory holding librespot's reusable Spotify credentials blob
+    /// (`credentials.json`). Kept beside the database for the same reasons as
+    /// the other stored credentials: it survives restarts and lands on the same
+    /// mounted volume in Docker.
+    pub fn librespot_cache_dir(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("spotify_librespot")
+    }
+
+    /// Where Last.fm API credentials (key + shared secret) submitted through the
+    /// UI are stored. Kept beside the other stored credentials.
+    pub fn lastfm_credentials_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("lastfm_credentials.json")
+    }
+
+    /// Where the connected Last.fm user session (session key + username) is
+    /// stored. The session key does not expire, so this persists the login.
+    pub fn lastfm_session_path(&self) -> PathBuf {
+        Path::new(&self.database.url)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("lastfm_session.json")
+    }
+}
+
 // ===============================================================================
 // General
 // ===============================================================================
@@ -42,6 +107,12 @@ pub struct GeneralConfig {
     /// ENV: SOUNDOME__GENERAL__INGEST_DIR
     #[serde(default = "GeneralConfig::default_ingest_dir")]
     pub ingest_dir: String,
+
+    /// Max parallel workers preparing files (tag-read + hash + fingerprint) during
+    /// batch ingest. 0 = auto (CPU count, clamped). The DB commit stays serial.
+    /// ENV: SOUNDOME__GENERAL__INGEST_CONCURRENCY
+    #[serde(default = "GeneralConfig::default_ingest_concurrency")]
+    pub ingest_concurrency: usize,
 }
 
 impl Default for GeneralConfig {
@@ -50,6 +121,7 @@ impl Default for GeneralConfig {
             base_library_dir: Self::default_base_library_dir(),
             temp_download_dir: Self::default_temp_download_dir(),
             ingest_dir: Self::default_ingest_dir(),
+            ingest_concurrency: Self::default_ingest_concurrency(),
         }
     }
 }
@@ -63,6 +135,9 @@ impl GeneralConfig {
     }
     fn default_ingest_dir() -> String {
         "./ingest".to_string()
+    }
+    fn default_ingest_concurrency() -> usize {
+        0
     }
 }
 
@@ -314,12 +389,133 @@ pub struct PlaylistsConfig {
 // Downloader
 // ===============================================================================
 
-/// Configuration for external downloader tools (currently: yt-dlp).
-#[derive(Debug, Clone, Deserialize, Default)]
+/// Configuration for downloader tools and audio quality/format options.
+#[derive(Debug, Clone, Deserialize)]
 #[allow(unused)]
 pub struct DownloaderConfig {
     #[serde(default)]
     pub ytdlp: YtDlpConfig,
+
+    /// Output audio format. `"best"` (default) keeps the best *taggable* source
+    /// audio without re-encoding.
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
+    #[serde(default = "DownloaderConfig::default_audio_format")]
+    pub audio_format: String,
+
+    /// yt-dlp `--audio-quality` value (`"0"` = best VBR ... `"9"` = worst).
+    /// Only applied when `audio_format` forces a transcode.
+    /// ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
+    #[serde(default = "DownloaderConfig::default_audio_quality")]
+    pub audio_quality: String,
+
+    /// Prefer a SoundCloud uploader's downloadable original file (often FLAC)
+    /// over the streamed transcodes.
+    /// ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
+    #[serde(default = "DownloaderConfig::default_prefer_original")]
+    pub prefer_original: bool,
+
+    /// Re-download a track already in the library when the source can supply
+    /// better audio.
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
+    #[serde(default = "DownloaderConfig::default_upgrade_existing")]
+    pub upgrade_existing: bool,
+
+    /// How much better a lossy source must be before it replaces a lossy file,
+    /// as a ratio of the stored bitrate. Lossless always wins regardless.
+    /// ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
+    #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
+    pub upgrade_bitrate_margin: f32,
+
+    /// Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
+    /// audio (librespot) is unavailable or fails (e.g. librespot#1649).
+    /// Defaults to `true`.
+    /// ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
+    #[serde(default = "DownloaderConfig::default_allow_youtube_for_spotify")]
+    pub allow_youtube_for_spotify: bool,
+
+    /// Require the 256k AAC master (itag 141) for YouTube downloads.
+    /// ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
+    #[serde(default)]
+    pub youtube_require_256k: bool,
+
+    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`.
+    /// ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
+    pub cookies_file: Option<String>,
+}
+
+impl Default for DownloaderConfig {
+    fn default() -> Self {
+        Self {
+            ytdlp: YtDlpConfig::default(),
+            audio_format: Self::default_audio_format(),
+            audio_quality: Self::default_audio_quality(),
+            prefer_original: Self::default_prefer_original(),
+            upgrade_existing: Self::default_upgrade_existing(),
+            upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
+            allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),
+            youtube_require_256k: false,
+            cookies_file: None,
+        }
+    }
+}
+
+impl DownloaderConfig {
+    fn default_audio_format() -> String {
+        "best".to_string()
+    }
+    fn default_audio_quality() -> String {
+        "0".to_string()
+    }
+    fn default_prefer_original() -> bool {
+        true
+    }
+    fn default_upgrade_existing() -> bool {
+        true
+    }
+    fn default_upgrade_bitrate_margin() -> f32 {
+        1.15
+    }
+    fn default_allow_youtube_for_spotify() -> bool {
+        true
+    }
+
+    /// True when the source codec is kept as-is (no re-encode).
+    pub fn is_native(&self) -> bool {
+        let f = self.audio_format.trim();
+        f.is_empty() || f.eq_ignore_ascii_case("best")
+    }
+
+    /// The yt-dlp `-f` format selector.
+    pub fn format_selector(&self) -> String {
+        if self.is_native() {
+            let mut parts: Vec<&str> = Vec::new();
+            if self.prefer_original {
+                parts.extend([
+                    "download[ext=flac]",
+                    "download[ext=wav]",
+                    "download[ext=aiff]",
+                    "download[ext=aif]",
+                    "download[ext=m4a]",
+                    "download[ext=mp3]",
+                ]);
+            }
+            parts.extend(["bestaudio[ext=m4a]", "bestaudio[ext=mp3]"]);
+            parts.join("/")
+        } else if self.prefer_original {
+            "download/bestaudio/best".to_string()
+        } else {
+            "bestaudio/best".to_string()
+        }
+    }
+
+    /// `Some((codec, quality))` when a transcode is requested, otherwise `None`.
+    pub fn transcode_target(&self) -> Option<(&str, &str)> {
+        if self.is_native() {
+            None
+        } else {
+            Some((self.audio_format.trim(), self.audio_quality.trim()))
+        }
+    }
 }
 
 /// Allows overriding the `yt-dlp` binary embedded in the Docker image with a

@@ -1,13 +1,13 @@
 {
   "name": "@soundome/web",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "pnpm run generate-icons && vite",
     "build": "pnpm run generate-icons && vite build",
     "preview": "vite preview",
-    "generate-icons": "node scripts/generate-all-icons.mjs",
+    "generate-icons": "node scripts/generate-all-icons.mjs && node scripts/generate-pixel-icons.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json"
   },
   "devDependencies": {
@@ -15,6 +15,8 @@
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^24.12.2",
     "@vite-pwa/assets-generator": "^1.0.2",
+    "pixelarticons": "2.4.2",
+    "postcss": "^8.5.12",
     "sharp": "^0.35.3",
     "svelte": "^5.55.4",
     "svelte-check": "^4.4.6",

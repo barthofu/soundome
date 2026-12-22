@@ -167,7 +167,12 @@ mod tests {
             "playlist owner"
         );
         assert_eq!(
-            path.parent().unwrap().parent().unwrap().file_name().unwrap(),
+            path.parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap(),
             "spotify"
         );
 

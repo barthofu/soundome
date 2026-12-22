@@ -590,6 +590,88 @@ impl TrackRepository for DieselTrackRepository {
             })
     }
 
+    fn set_rating(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        rating: Option<shared::models::Rating>,
+    ) -> SoundomeResult<()> {
+        let value: Option<String> = rating.map(|r| r.as_db().to_string());
+        diesel::update(schema::track::table.find(id))
+            .set(schema::track::rating.eq(value))
+            .execute(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!("Failed to set track rating: {}", err))
+            })?;
+        Ok(())
+    }
+
+    fn get_ratings(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(i32, shared::models::Rating)>> {
+        let rows: Vec<(i32, Option<String>)> = schema::track::table
+            .filter(schema::track::rating.is_not_null())
+            .select((schema::track::id, schema::track::rating))
+            .load::<(i32, Option<String>)>(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!("Failed to load ratings: {}", err))
+            })?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, r)| {
+                r.and_then(|s| shared::models::Rating::from_db(&s))
+                    .map(|r| (id, r))
+            })
+            .collect())
+    }
+
+    fn fingerprint_candidates(
+        &self,
+        conn: &mut SqliteConnection,
+        min_secs: i32,
+        max_secs: i32,
+    ) -> SoundomeResult<Vec<(i32, String)>> {
+        let rows: Vec<(i32, Option<String>)> = schema::track_ref::table
+            .inner_join(schema::track::table)
+            .filter(schema::track_ref::external_url.like("soundome:chromaprint:%"))
+            .filter(
+                schema::track::duration
+                    .between(min_secs, max_secs)
+                    .or(schema::track::duration.is_null()),
+            )
+            .select((schema::track_ref::track_id, schema::track_ref::external_url))
+            .load::<(i32, Option<String>)>(conn)
+            .map_err(|err| {
+                shared::errors::Error::Database(format!(
+                    "Failed to load fingerprint candidates: {}",
+                    err
+                ))
+            })?;
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, url)| url.map(|u| (id, u)))
+            .collect())
+    }
+
+    fn count_by_file_path(
+        &self,
+        conn: &mut SqliteConnection,
+        file_path: &str,
+        exclude_id: Option<i32>,
+    ) -> SoundomeResult<i64> {
+        let mut query = schema::track::table
+            .filter(schema::track::file_path.eq(file_path))
+            .into_boxed();
+        if let Some(id) = exclude_id {
+            query = query.filter(schema::track::id.ne(id));
+        }
+        query.count().get_result(conn).map_err(|err| {
+            shared::errors::Error::Database(format!("Failed to count tracks by file_path: {}", err))
+        })
+    }
+
     fn get_by_soundome_id(
         &self,
         conn: &mut SqliteConnection,

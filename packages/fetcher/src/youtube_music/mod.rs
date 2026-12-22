@@ -243,6 +243,7 @@ impl Source for YoutubeMusic {
                 track: track.clone(),
                 added_at: None,
                 position: Some(i as u32),
+                original_available: None,
             })
             .collect())
     }

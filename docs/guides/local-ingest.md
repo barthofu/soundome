@@ -86,7 +86,7 @@ By default, Spotify is queried first for ingest because it tends to provide bett
 ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 ```
 
-Spotify credentials are required for the Spotify provider to run. Without them, it is silently skipped and MusicBrainz runs first. See [guides/spotify.md](spotify.md).
+A connected Spotify account is required for the Spotify enrichment provider to run. Without it, the provider is silently skipped and MusicBrainz runs first. See [guides/spotify.md](spotify.md).
 
 You can adjust the order to your preference:
 

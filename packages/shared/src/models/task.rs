@@ -35,10 +35,17 @@ pub struct TaskStats {
     /// Tracks saved as needs_validation, with details for display and navigation.
     #[serde(default)]
     pub to_validate_tracks: Vec<TaskTrackValidation>,
+    /// Tracks skipped as duplicates of existing library tracks (ingest), with details.
+    #[serde(default)]
+    pub skipped_tracks: Vec<TaskTrackValidation>,
     /// Live progress of an in-flight AI metadata curation phase (e.g. SoundCloud batch
     /// cleanup), if one is currently running. `None` once the phase completes.
     #[serde(default)]
     pub ai_curation: Option<AiCurationProgress>,
+    /// Live progress of an in-flight library maintenance backfill (acoustic
+    /// fingerprinting or artwork embedding). `None` for sync/ingest tasks.
+    #[serde(default)]
+    pub backfill: Option<BackfillProgress>,
 }
 
 /// Live progress of an AI metadata curation batch loop (title/artist cleanup).
@@ -48,6 +55,19 @@ pub struct AiCurationProgress {
     pub processed: i32,
     /// Total number of tracks to curate in this phase.
     pub total: i32,
+}
+
+/// Live progress of a one-shot library maintenance backfill (fingerprint / artwork).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackfillProgress {
+    /// Which backfill this is: `"fingerprint"` or `"artwork"`.
+    pub kind: String,
+    /// Items successfully processed (fingerprinted / artwork embedded).
+    pub ok: i32,
+    /// Items intentionally skipped (already done, no source art, no file).
+    pub skipped: i32,
+    /// Items that errored without aborting the run.
+    pub errors: i32,
 }
 
 /// One entry per track saved as "needs_validation" during a sync.
@@ -84,6 +104,10 @@ pub enum TaskType {
     IngestDir,
     /// User-triggered remote verification of reference names/titles.
     ReferenceAudit,
+    /// One-shot: embed cover art into every library file that lacks it.
+    EmbedArtworkBackfill,
+    /// One-shot: compute an acoustic fingerprint for every library file that lacks one.
+    FingerprintBackfill,
 }
 
 impl TaskType {
@@ -96,6 +120,8 @@ impl TaskType {
             "DownloadTrack" => TaskType::DownloadTrack,
             "IngestDir" => TaskType::IngestDir,
             "ReferenceAudit" => TaskType::ReferenceAudit,
+            "EmbedArtworkBackfill" => TaskType::EmbedArtworkBackfill,
+            "FingerprintBackfill" => TaskType::FingerprintBackfill,
             _ => TaskType::DownloadTrack,
         }
     }

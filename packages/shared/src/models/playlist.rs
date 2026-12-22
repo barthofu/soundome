@@ -21,4 +21,8 @@ pub struct PlaylistTrack {
     pub track: Track,
     pub added_at: Option<DateTime<Utc>>,
     pub position: Option<u32>,
+    /// Whether the source says a downloadable original exists for this track,
+    /// when the source reports it at all.
+    #[serde(default)]
+    pub original_available: Option<bool>,
 }

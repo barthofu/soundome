@@ -56,8 +56,65 @@ impl TrackService {
         self.track_repo.get_by_id(conn, id)
     }
 
+    pub fn set_rating(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        rating: Option<shared::models::Rating>,
+    ) -> SoundomeResult<()> {
+        self.track_repo.set_rating(conn, id, rating)
+    }
+
+    pub fn get_ratings(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(i32, shared::models::Rating)>> {
+        self.track_repo.get_ratings(conn)
+    }
+
     pub fn get_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
         self.track_repo.get_all(conn)
+    }
+
+    /// Tracks that have a non-null `file_path` (finalized library files).
+    pub fn get_all_finalized(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<Track>> {
+        self.track_repo.get_all_finalized(conn)
+    }
+
+    /// Stored acoustic-fingerprint candidates `(track_id, encoded_fingerprint)`.
+    pub fn fingerprint_candidates(
+        &self,
+        conn: &mut SqliteConnection,
+        min_secs: i32,
+        max_secs: i32,
+    ) -> SoundomeResult<Vec<(i32, String)>> {
+        self.track_repo
+            .fingerprint_candidates(conn, min_secs, max_secs)
+    }
+
+    /// Delete the track's audio file only when no other track row references it.
+    pub fn delete_track_file_if_unreferenced(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &Track,
+    ) -> bool {
+        let Some(path) = track.file_path.as_ref() else {
+            return false;
+        };
+        let path_str = path.to_string_lossy();
+        let other_holders = self
+            .track_repo
+            .count_by_file_path(conn, &path_str, track.id)
+            .unwrap_or(1);
+        if other_holders > 0 {
+            tracing::warn!(
+                "Preserving {:?}: {} other track row(s) still reference it",
+                path,
+                other_holders
+            );
+            return false;
+        }
+        std::fs::remove_file(path).is_ok()
     }
 
     /// Paginated, searched, sorted, filtered listing for the library UI.
@@ -420,16 +477,10 @@ impl TrackService {
     }
 
     /// Compares file quality of two tracks.
-    /// Currently, this is a simple comparison based on bitrate.
-    ///
-    /// Returns true if the new track has better quality.
+    /// Lossless always wins over lossy; otherwise higher bitrate wins.
     pub fn is_better_quality(&self, existing_track: &Track, new_track: &Track) -> bool {
-        let existing_bitrate = existing_track.get_bitrate();
-        let new_bitrate = new_track.get_bitrate();
-
-        match (existing_bitrate, new_bitrate) {
+        match (existing_track.audio_quality(), new_track.audio_quality()) {
             (Some(e), Some(n)) => n > e,
-            // if we can't determine, default to false
             _ => false,
         }
     }

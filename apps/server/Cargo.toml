@@ -17,10 +17,13 @@ keywords = [
 
 [dependencies]
 domain = { path = "../../packages/domain" }
+fetcher = { path = "../../packages/fetcher" }
+downloader = { path = "../../packages/downloader" }
 shared = { path = "../../packages/shared" }
 config = { path = "../../packages/config" }
 database = { path = "../../packages/database" }
 tagger = { path = "../../packages/tagger" }
+ai = { path = "../../packages/ai" }
 walkdir = "2"
 chrono = { workspace = true }
 
@@ -36,6 +39,7 @@ okapi = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+md5 = { workspace = true }
 thiserror = "2.0.11"
 tokio = { workspace = true, features = ["full"] }
 dotenvy = { git = "https://github.com/allan2/dotenvy", features = ["macros"] }

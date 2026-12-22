@@ -1,7 +1,7 @@
+use config::{models::DownloaderConfig, Config};
 use serde::Deserialize;
-use serde_json::Value;
 use shared::{errors::Error, http::ProxyRotator, types::SoundomeResult};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::{io::AsyncReadExt, process::Command};
@@ -13,49 +13,297 @@ use tokio::{io::AsyncReadExt, process::Command};
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(2);
 
+/// SoundCloud allows roughly 600 requests per 10 minutes and answers 429 past
+/// that. The window only clears with time, so back off in minutes, not seconds.
+const QUOTA_RETRY_DELAY: Duration = Duration::from_secs(120);
+
+/// Seconds yt-dlp waits between its own requests. A single track download costs
+/// several (metadata, format info, media, thumbnail), so an unpaced sync of a
+/// few hundred tracks burns the quota in minutes. One second per request keeps
+/// a long sync just under the limit.
+const SLEEP_BETWEEN_REQUESTS: &str = "1";
+
 pub async fn download_with_ytdlp(
     url: &str,
     file_name: &str,
     base_library_dir: PathBuf,
+    youtube: bool,
 ) -> Result<PathBuf, Error> {
     let base_library_dir = base_library_dir
         .to_str()
         .ok_or(Error::InvalidPath(base_library_dir.clone()))?;
     let output_path = format!("{}/{}.%(ext)s", base_library_dir, file_name);
 
-    let stdout = run_ytdlp_with_retry(|| build_download_args(url, &output_path)).await?;
+    let config = Config::get();
+    // Resolved per download, not cached: the user can connect or disconnect
+    // SoundCloud from the UI while the server is running.
+    let cookies = config.resolved_cookies_file();
+    let stdout = run_ytdlp_with_retry(|| {
+        build_download_args(
+            url,
+            &output_path,
+            &config.downloader,
+            cookies.as_deref(),
+            youtube,
+        )
+    })
+    .await?;
 
-    // Parse JSON output
-    let value: Value = serde_json::from_slice(&stdout)?;
-    let path = value["_filename"]
-        .as_str()
+    // yt-dlp prints the final file path (after post-processing and the move to
+    // its output location) via `--print after_move:%(filepath)s`. The extension
+    // is whatever was actually produced (flac/m4a/mp3/...), so take it verbatim
+    // instead of assuming ".mp3". Use the last non-empty line.
+    let final_path = String::from_utf8_lossy(&stdout)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(PathBuf::from)
         .ok_or(Error::NotFound("downloaded file path".to_string()))?;
 
-    // Replace extension with .mp3
-    let final_path = PathBuf::from(match path.rsplit_once('.') {
-        Some((base, _)) => format!("{}.mp3", base),
-        None => format!("{}.mp3", path),
-    });
-
+    let final_path = repack_lossless_to_flac(final_path).await?;
+    // When `youtube_require_256k` is set, a YouTube track that could not be
+    // fetched at the 256k tier is a failure, not a downgrade. yt-dlp reports the
+    // adaptive m4a bitrate conservatively, so verify the actual file and reject
+    // anything below 256k. When the flag is off, the selector already fell back
+    // to the next best tier, so no gate is applied.
+    if youtube && config.downloader.youtube_require_256k {
+        ensure_sabr_quality(&final_path).await?;
+    }
     Ok(final_path)
 }
 
-fn build_download_args(url: &str, output_path: &str) -> Vec<String> {
-    // default args
-    let mut args = vec![
-        url.to_string(),
-        "--print-json".to_string(),
-        "-f".to_string(),
-        "bestaudio".to_string(),
-        "--extract-audio".to_string(),
-        "--audio-format".to_string(),
-        "mp3".to_string(),
-        "--audio-quality".to_string(),
-        "0".to_string(),
-        "--embed-thumbnail".to_string(),
-        "--output".to_string(),
-        output_path.to_string(),
-    ];
+/// Below this, a YouTube download did not land the 256k AAC master.
+const MIN_SABR_BITRATE_BPS: u64 = 200_000;
+
+/// Reject a YouTube download that came back below the 256k tier. With a Premium
+/// account a track that cannot be fetched at 256k is an error, not a downgrade.
+/// yt-dlp advertises the adaptive m4a at ~130k even when it can deliver 256k, so
+/// the true quality is only known after downloading: a file under
+/// `MIN_SABR_BITRATE_BPS` means no 256k master was obtained (throttle, SABR
+/// degradation, or no such master); delete it and error rather than archive it.
+async fn ensure_sabr_quality(path: &Path) -> SoundomeResult<()> {
+    let path_str = path
+        .to_str()
+        .ok_or_else(|| Error::InvalidPath(path.to_path_buf()))?;
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=bit_rate",
+            "-of",
+            "default=nk=1:nw=1",
+            path_str,
+        ])
+        .output()
+        .await?;
+    let bitrate: u64 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    if bitrate < MIN_SABR_BITRATE_BPS {
+        let _ = std::fs::remove_file(path);
+        return Err(Error::Custom(format!(
+            "YouTube returned only {} kbps for this track (no 256k master); \
+             refusing to archive below 256k",
+            bitrate / 1000
+        )));
+    }
+    Ok(())
+}
+
+/// What the source can currently supply, without downloading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvailableQuality {
+    /// True when the best selectable format is a lossless original.
+    pub lossless: bool,
+    /// Advertised average bitrate in kbps, when the source reports one.
+    pub bitrate_kbps: Option<u32>,
+}
+
+/// Ask yt-dlp what it *would* download for `url`, without fetching any audio.
+///
+/// This is one metadata request, roughly a second, and it is what makes
+/// upgrade decisions possible: a file already in the library is only worth
+/// re-fetching when the source now offers something better.
+pub async fn probe_available_quality(url: &str) -> SoundomeResult<AvailableQuality> {
+    let config = Config::get();
+    let cookies = config.resolved_cookies_file();
+
+    let stdout = run_ytdlp_with_retry(|| {
+        let mut args = vec![
+            url.to_string(),
+            "-f".to_string(),
+            config.downloader.format_selector(),
+            "--simulate".to_string(),
+            "--print".to_string(),
+            // Extension identifies lossless containers; abr covers the rest.
+            "%(ext)s|%(abr)s".to_string(),
+        ];
+        if let Some(cookies) = cookies.as_deref() {
+            args.push("--cookies".to_string());
+            args.push(cookies.to_string_lossy().into_owned());
+        }
+        append_proxy_arg(&mut args);
+        args
+    })
+    .await?;
+
+    let line = String::from_utf8_lossy(&stdout)
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| line.contains('|'))
+        .map(str::to_string)
+        .ok_or_else(|| Error::NotFound(format!("available formats for {}", url)))?;
+
+    let (ext, abr) = line.split_once('|').unwrap_or((line.as_str(), ""));
+    let ext = ext.trim().to_lowercase();
+
+    Ok(AvailableQuality {
+        lossless: ext == "flac" || UNTAGGABLE_LOSSLESS.contains(&ext.as_str()),
+        // yt-dlp prints "NA" when a format carries no bitrate, which is normal
+        // for lossless originals.
+        bitrate_kbps: abr.trim().parse::<f64>().ok().map(|abr| abr as u32),
+    })
+}
+
+/// Containers that carry lossless audio but cannot hold the tags Soundome
+/// writes. Uploaders most often offer WAV, so these must not be rejected.
+const UNTAGGABLE_LOSSLESS: [&str; 3] = ["wav", "aiff", "aif"];
+
+/// Repack a lossless-but-untaggable download into FLAC.
+///
+/// This is a container change, not a re-encode: FLAC stores the same samples,
+/// so nothing is lost, the file gets roughly 40% smaller, and the tagger can
+/// finally write the metadata and the SOUNDOME_ID anchor.
+///
+/// Any other extension is returned untouched.
+async fn repack_lossless_to_flac(path: PathBuf) -> Result<PathBuf, Error> {
+    let is_untaggable_lossless = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| UNTAGGABLE_LOSSLESS.contains(&e.to_lowercase().as_str()))
+        .unwrap_or(false);
+
+    if !is_untaggable_lossless {
+        return Ok(path);
+    }
+
+    let flac_path = path.with_extension("flac");
+    tracing::info!(
+        "Repacking lossless original {} to FLAC",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    );
+
+    let output = Command::new("ffmpeg")
+        // -nostdin plus a null stdin: ffmpeg reads the terminal for interactive
+        // keys by default, and a background child that touches a TTY gets
+        // SIGTTIN and stops dead, hanging the whole serial task queue.
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&path)
+        // Keep the samples as they are; only the container and coding change.
+        .args(["-c:a", "flac", "-compression_level", "8"])
+        .arg(&flac_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .await
+        .map_err(|e| Error::Custom(format!("ffmpeg is required to repack WAV originals: {}", e)))?;
+
+    if !output.status.success() {
+        // Leave the original in place: a lossy fallback would be worse than a
+        // visible failure the user can retry.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Error::Custom(format!(
+            "ffmpeg failed to repack {} to FLAC: {}",
+            path.display(),
+            stderr.trim()
+        )));
+    }
+
+    if let Err(e) = tokio::fs::remove_file(&path).await {
+        tracing::warn!("Could not remove {} after repacking: {}", path.display(), e);
+    }
+
+    Ok(flac_path)
+}
+
+fn build_download_args(
+    url: &str,
+    output_path: &str,
+    config: &DownloaderConfig,
+    cookies_file: Option<&Path>,
+    youtube: bool,
+) -> Vec<String> {
+    let mut args = vec![url.to_string(), "-f".to_string()];
+    if youtube {
+        // YouTube: prefer the 256k AAC master (itag 141) via the web_music client,
+        // which serves it as a direct https/dash stream for audio-only tracks.
+        // yt-dlp handles pot + nsig. Requires the SABR-capable yt-dlp build, a PO
+        // token provider on 127.0.0.1:4416, deno on PATH, and a logged-in Premium
+        // `cookies_file`.
+        //
+        // With `youtube_require_256k`, request only 141: a track with no 256k
+        // master fails with "requested format is not available" and the caller
+        // propagates it. Otherwise fall back to 130k AAC (140), then the best
+        // taggable audio, so tracks without a 256k master still download.
+        let selector = if config.youtube_require_256k {
+            "141-1/141-dashy/141"
+        } else {
+            "141-1/141-dashy/140-1/140-dashy/bestaudio[ext=m4a]/bestaudio[ext=mp3]"
+        };
+        args.push(selector.to_string());
+        args.push("--extractor-args".to_string());
+        args.push(
+            "youtube:formats=duplicate;player_client=web_music;webpage_client=web_music"
+                .to_string(),
+        );
+    } else {
+        args.push(config.format_selector());
+    }
+    // Take the audio stream out of whatever container it arrives in, keeping the
+    // source codec (no --audio-format means no re-encode).
+    args.push("--extract-audio".to_string());
+
+    // Transcode only when a specific format is requested; "best" keeps native.
+    if let Some((format, quality)) = config.transcode_target() {
+        args.push("--audio-format".to_string());
+        args.push(format.to_string());
+        args.push("--audio-quality".to_string());
+        args.push(quality.to_string());
+    }
+
+    // No --embed-thumbnail on purpose. yt-dlp cannot embed into WAV or AIFF, so
+    // it fails the very lossless originals worth downloading. The tagger embeds
+    // the real cover art from the source metadata later anyway
+    // (`tag_file_with_track_and_cover`), which is both higher resolution and
+    // survives the repack to FLAC.
+
+    // SoundCloud only serves downloadable originals (FLAC) to authenticated
+    // clients; cookies also unlock age/region-gated tracks.
+    if let Some(cookies) = cookies_file {
+        args.push("--cookies".to_string());
+        args.push(cookies.to_string_lossy().into_owned());
+    }
+
+    // Stay under SoundCloud's quota during long syncs, and let yt-dlp ride out
+    // a block itself before our own retry loop takes over.
+    args.push("--sleep-requests".to_string());
+    args.push(SLEEP_BETWEEN_REQUESTS.to_string());
+    args.push("--extractor-retries".to_string());
+    args.push("3".to_string());
+    args.push("--retry-sleep".to_string());
+    args.push("extractor:30".to_string());
+
+    // Download for real and print the final file path after post-processing.
+    args.push("--no-simulate".to_string());
+    args.push("--print".to_string());
+    args.push("after_move:%(filepath)s".to_string());
+
+    args.push("--output".to_string());
+    args.push(output_path.to_string());
 
     append_proxy_arg(&mut args);
 
@@ -153,19 +401,21 @@ where
     let mut attempt = 1;
     loop {
         let args = build_args();
-        tracing::info!(
-            "Running yt-dlp ({}) with args (attempt {}): {:?}",
-            shared::ytdlp_binary::path(),
-            attempt,
-            args
-        );
+        tracing::info!("Running yt-dlp with args (attempt {}): {:?}", attempt, args);
 
         match run_ytdlp(&args).await {
             Ok(stdout) => return Ok(stdout),
             Err(Error::ExitCode { code, stderr })
                 if attempt < MAX_ATTEMPTS && is_transient_error(&stderr) =>
             {
-                let delay = RETRY_BASE_DELAY * attempt;
+                // SoundCloud's limit is a quota over a ten minute window, so a
+                // two second backoff just burns the remaining attempts. Wait
+                // long enough for the window to actually move.
+                let delay = if is_quota_error(&stderr) {
+                    QUOTA_RETRY_DELAY * attempt
+                } else {
+                    RETRY_BASE_DELAY * attempt
+                };
                 tracing::warn!(
                     "yt-dlp failed with a transient error (exit code {}), retrying in {:?} (attempt {}/{}): {}",
                     code,
@@ -180,6 +430,12 @@ where
             Err(err) => return Err(err),
         }
     }
+}
+
+/// A hard quota rather than a momentary block: waiting seconds will not help.
+fn is_quota_error(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    lower.contains("429") || lower.contains("too many requests") || lower.contains("api rate limit")
 }
 
 /// Heuristic: does this yt-dlp stderr look like a transient rate-limit / bot

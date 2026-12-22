@@ -60,6 +60,11 @@ temp_download_dir = "./temp"
 # ENV: SOUNDOME__GENERAL__INGEST_DIR
 ingest_dir = "./ingest"
 
+# Max parallel workers preparing files (tag-read + hash + fingerprint) during
+# batch ingest. 0 = auto (CPU count, clamped). The DB commit stays serial.
+# ENV: SOUNDOME__GENERAL__INGEST_CONCURRENCY
+# ingest_concurrency = 0
+
 
 # =============================================================================
 # [logs]
@@ -282,10 +287,44 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 # =============================================================================
 # [downloader]  (optional)
 # =============================================================================
-# Runtime overrides for external downloader tools. Currently only yt-dlp is
-# configurable. See docs/operations/youtube-search-configuration.md for the
-# full rationale and troubleshooting.
+# Audio quality/format options and runtime overrides for external tools.
 # =============================================================================
+# [downloader]
+
+# Output audio format. "best" (default) keeps the best taggable source audio
+# without re-encoding. Other supported values: "mp3", "flac", "m4a".
+# ENV: SOUNDOME__DOWNLOADER__AUDIO_FORMAT
+# audio_format = "best"
+
+# yt-dlp --audio-quality ("0" = best VBR ... "9" = worst), when transcoding.
+# ENV: SOUNDOME__DOWNLOADER__AUDIO_QUALITY
+# audio_quality = "0"
+
+# Prefer SoundCloud downloadable originals (often FLAC) when authenticated.
+# ENV: SOUNDOME__DOWNLOADER__PREFER_ORIGINAL
+# prefer_original = true
+
+# Re-download an existing library track when the source offers better quality.
+# ENV: SOUNDOME__DOWNLOADER__UPGRADE_EXISTING
+# upgrade_existing = true
+
+# Minimum bitrate ratio (e.g. 1.15 = +15%) before replacing a lossy file.
+# ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
+# upgrade_bitrate_margin = 1.15
+
+# Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
+# audio (librespot) is not connected or fails (e.g. librespot#1649).
+# ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY
+# allow_youtube_for_spotify = true
+
+# Require the 256k AAC master (itag 141) for YouTube downloads.
+# ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
+# youtube_require_256k = false
+
+# Path to a Netscape-format cookies file passed to yt-dlp --cookies.
+# ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
+# cookies_file = "./data/cookies.txt"
+
 # [downloader.ytdlp]
 
 # URL to a static yt-dlp binary release asset (e.g. a "yt-dlp_musllinux"

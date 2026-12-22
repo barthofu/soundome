@@ -1,11 +1,10 @@
-use audiotags::{AudioTag, Tag};
 use id3::TagLike;
 use shared::{
     errors::Error,
     models::{Album, Artist, Track},
     types::SoundomeResult,
 };
-use std::{path::PathBuf, str::FromStr};
+use std::path::{Path, PathBuf};
 
 // ================================================================================================
 // SOUNDOME_ID custom-tag constants
@@ -23,17 +22,70 @@ const MP4_NAME: &str = "ID";
  * Reads the tag from a file and returns a converted Track object.
  */
 pub fn get_track_from_file(file_path: &PathBuf) -> SoundomeResult<Track> {
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::probe::Probe;
+
     tracing::info!("Reading tag from file: {:?}", file_path);
 
-    let mut track = Tag::new()
-        .read_from_path(file_path)
-        .map(|tag| convert_tag_to_track(&*tag))
-        .map_err(|e| Error::Custom(format!("Error reading audio tags: {:?}", e)))?;
+    // lofty reads every container we ingest (opus/ogg/wav included), unlike
+    // audiotags which only handles mp3/flac/m4a. Readable-but-untagged files come
+    // back with no tag and fall back to a filename-derived title.
+    let tagged = Probe::open(file_path)
+        .map_err(|e| Error::Custom(format!("Cannot open audio file: {e}")))?
+        .read()
+        .map_err(|e| Error::Custom(format!("Error reading audio file: {e:?}")))?;
+
+    let duration = {
+        let secs = tagged.properties().duration().as_secs();
+        (secs > 0).then_some(secs as i32)
+    };
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+
+    let mut track = lofty_tag_to_track(tag, duration, file_path);
 
     // Best-effort: read the SOUNDOME_ID custom tag
     track.soundome_id = read_soundome_id_from_file(file_path);
 
     Ok(track)
+}
+
+/// Extract the embedded cover picture from an audio file, if any. Returns the
+/// raw image bytes and its MIME type (e.g. `"image/png"`). Prefers the front
+/// cover, falling back to the first embedded picture. Reads via lofty, which
+/// covers every container we ingest. Best-effort: unreadable files yield `None`.
+pub fn read_cover_from_path(file_path: &Path) -> Option<(Vec<u8>, String)> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+    use lofty::probe::Probe;
+
+    let tagged = Probe::open(file_path).ok()?.read().ok()?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
+    let pics = tag.pictures();
+    let pic = pics
+        .iter()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or_else(|| pics.first())?;
+    let mime = pic
+        .mime_type()
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_else(|| "image/jpeg".to_string());
+    Some((pic.data().to_vec(), mime))
+}
+
+/// Downscale raw image bytes to a small JPEG thumbnail no larger than `max_px`
+/// on its long edge, preserving aspect ratio. Serves fast list-sized covers
+/// instead of the multi-megabyte artwork embedded in downloads. Returns `None`
+/// if the bytes are not a decodable image.
+pub fn make_thumbnail(bytes: &[u8], max_px: u32) -> Option<Vec<u8>> {
+    use std::io::Cursor;
+    let img = image::load_from_memory(bytes).ok()?;
+    // `thumbnail` is fast and preserves aspect ratio, fitting within max_px^2.
+    let thumb = img.thumbnail(max_px, max_px).to_rgb8();
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(thumb)
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .ok()?;
+    Some(out.into_inner())
 }
 
 /**
@@ -51,23 +103,48 @@ pub fn tag_file_with_track_and_cover(
     track: &Track,
     cover_bytes: Option<&[u8]>,
 ) -> SoundomeResult<()> {
-    let mut tag = Tag::new()
-        .read_from_path(file_path)
-        .map_err(|e| Error::Custom(format!("Error reading audio tags: {:?}", e)))?;
-    convert_track_to_tag(&mut tag, track);
-
-    if let Some(bytes) = cover_bytes {
-        tag.set_album_cover(audiotags::Picture {
-            mime_type: audiotags::MimeType::Jpeg,
-            data: bytes,
-        });
+    // Ogg carries Vorbis comments, which audiotags cannot write.
+    if crate::ogg::handles(file_path) {
+        return crate::ogg::tag_file(file_path, track, cover_bytes, track.soundome_id.as_deref());
     }
 
-    tag.write_to_path(file_path.display().to_string().as_str())
-        .map_err(|e| Error::Custom(format!("Error writing audio tags: {:?}", e)))?;
+    use lofty::config::WriteOptions;
+    use lofty::file::TaggedFileExt;
+    use lofty::prelude::TagExt;
+
+    let mut tagged = lofty::probe::Probe::open(file_path)
+        .map_err(|e| Error::Custom(format!("Cannot open audio file: {e}")))?
+        .read()
+        .map_err(|e| Error::Custom(format!("Error reading audio file: {e:?}")))?;
+
+    // Create a tag of the file's native type when it has none yet (a freshly
+    // downloaded WAV or an untagged MP3), then fill it in. lofty writes every
+    // container we ingest, including WAV, which audiotags could not.
+    if tagged.primary_tag().is_none() {
+        let tag_type = tagged.primary_tag_type();
+        tagged.insert_tag(lofty::tag::Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .expect("a primary tag exists or was just inserted");
+
+    apply_track_to_tag(tag, track);
+
+    if let Some(bytes) = cover_bytes {
+        let picture = lofty::picture::Picture::new_unchecked(
+            lofty::picture::PictureType::CoverFront,
+            Some(lofty::picture::MimeType::Jpeg),
+            None,
+            bytes.to_vec(),
+        );
+        tag.set_picture(0, picture);
+    }
+
+    tag.save_to_path(file_path, WriteOptions::default())
+        .map_err(|e| Error::Custom(format!("Error writing audio tags: {e:?}")))?;
 
     // Write the SOUNDOME_ID custom tag if present
-    if let Some(ref sid) = track.soundome_id {
+    if let Some(sid) = &track.soundome_id {
         write_soundome_id_tag(file_path, sid)?;
     }
 
@@ -92,6 +169,7 @@ pub fn write_soundome_id_tag(file_path: &PathBuf, soundome_id: &str) -> Soundome
         "mp3" => write_soundome_id_id3(file_path, soundome_id),
         "flac" => write_soundome_id_flac(file_path, soundome_id),
         "m4a" | "mp4" | "aac" => write_soundome_id_mp4(file_path, soundome_id),
+        "ogg" | "oga" | "opus" => crate::ogg::write_soundome_id(file_path, soundome_id),
         // For unknown / unsupported formats log a warning and continue.
         other => {
             tracing::warn!(
@@ -116,6 +194,7 @@ pub fn read_soundome_id_from_file(file_path: &PathBuf) -> Option<String> {
         "mp3" => read_soundome_id_id3(file_path),
         "flac" => read_soundome_id_flac(file_path),
         "m4a" | "mp4" | "aac" => read_soundome_id_mp4(file_path),
+        "ogg" | "oga" | "opus" => crate::ogg::read_soundome_id(file_path),
         _ => None,
     }
 }
@@ -199,121 +278,158 @@ fn read_soundome_id_mp4(file_path: &PathBuf) -> Option<String> {
 // Mappers
 // ================================================================================================
 
-fn convert_track_to_tag(tag: &mut Box<dyn AudioTag + Send + Sync>, track: &Track) {
-    tag.set_title(&track.title);
-    tag.set_artist(
-        track
+fn apply_track_to_tag(tag: &mut lofty::tag::Tag, track: &Track) {
+    use lofty::prelude::Accessor;
+    use lofty::tag::ItemKey;
+
+    tag.set_title(track.title.clone());
+
+    let artist = track
+        .artists
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect::<Vec<_>>()
+        .join(";");
+    if !artist.is_empty() {
+        tag.set_artist(artist);
+    }
+
+    if let Some(album) = track.album.as_ref() {
+        tag.set_album(album.title.clone());
+        let album_artist = album
             .artists
             .iter()
-            .map(|artist| artist.name.as_str())
-            .collect::<Vec<&str>>()
-            .join(";")
-            .as_str(),
-    );
-    if let Some(album) = track.album.as_ref() {
-        tag.set_album_title(album.title.as_str());
-        tag.set_album_artist(
-            album
-                .artists
-                .iter()
-                .map(|artist| artist.name.as_str())
-                .collect::<Vec<&str>>()
-                .join(", ")
-                .as_str(),
-        );
+            .map(|a| a.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !album_artist.is_empty() {
+            tag.insert_text(ItemKey::AlbumArtist, album_artist);
+        }
     }
-    if let Some(genre) = track.genre.as_ref() {
-        tag.set_genre(genre);
-    }
-    if let Some(date) = track.date.as_ref() {
-        tag.set_date(id3::Timestamp::from_str(date).unwrap_or(id3::Timestamp::default()))
-    }
-    if let Some(track_number) = track.track_number.as_ref() {
-        tag.set_track_number(*track_number as u16);
-    }
-    if let Some(disc_number) = track.disc_number.as_ref() {
-        tag.set_disc_number(*disc_number as u16);
-    }
-    // tag.album_cover()
 
-    tag.set_comment(
-        "Downloaded by Soundome\n---".to_string(), // + "\nSource: "
-                                                   // + track
-                                                   //     .source
-                                                   //     .as_ref()
-                                                   //     .unwrap_or(&TrackSource::Unknown)
-                                                   //     .as_ref()
-                                                   // + "\nProvider: "
-                                                   // + track
-                                                   //     .provider
-                                                   //     .as_ref()
-                                                   //     .unwrap_or(&TrackProvider::Unknown)
-                                                   //     .as_ref(),
-    );
+    if let Some(genre) = track.genre.as_ref() {
+        tag.set_genre(genre.clone());
+    }
+
+    if let Some(date) = track.date.as_ref() {
+        if let Some(year) = date.get(0..4).and_then(|y| y.parse::<u32>().ok()) {
+            tag.set_year(year);
+        }
+        tag.insert_text(ItemKey::RecordingDate, date.clone());
+    }
+
+    if let Some(track_number) = track.track_number {
+        tag.set_track(track_number as u32);
+    }
+    if let Some(disc_number) = track.disc_number {
+        tag.set_disk(disc_number as u32);
+    }
+
+    tag.set_comment("Downloaded by Soundome\n---".to_string());
 }
 
-fn convert_tag_to_track(tag: &(dyn AudioTag + Send + Sync)) -> Track {
-    let date = tag.date().map(|date| {
-        let mut date_str = format!("{:04}", date.year);
-        if let Some(month) = date.month {
-            date_str += &format!("-{:02}", month);
-            if let Some(day) = date.day {
-                date_str += &format!("-{:02}", day);
+/// Split a raw artist string on the standard multi-artist tag delimiters (`/` for
+/// ID3, `;` for others). Deliberately not `,`/`&` to avoid mangling real names.
+fn split_artist_names(raw: &str) -> Vec<String> {
+    raw.split(['/', ';'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn lofty_tag_to_track(
+    tag: Option<&lofty::tag::Tag>,
+    duration: Option<i32>,
+    file_path: &PathBuf,
+) -> Track {
+    use lofty::prelude::{Accessor, ItemKey};
+
+    // Title falls back to the file name so untagged files still get a usable name
+    // (they land in the review queue for the user to fix).
+    let title = tag
+        .and_then(|t| t.title())
+        .map(|c| c.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            file_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Unknown".to_string())
+        });
+
+    // Opus/Vorbis repeat the ARTIST key; ID3/MP4 join with `/` or `;`. Handle both.
+    let artists: Vec<Artist> = tag
+        .map(|t| {
+            let mut names: Vec<String> = t
+                .get_strings(&ItemKey::TrackArtist)
+                .flat_map(split_artist_names)
+                .collect();
+            if names.is_empty() {
+                if let Some(a) = t.artist() {
+                    names = split_artist_names(&a);
+                }
             }
-        }
-        date_str
+            names
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|name| Artist {
+            id: None,
+            name,
+            icon: None,
+            references: Vec::new(),
+        })
+        .collect();
+
+    let date = tag.and_then(|t| {
+        t.get_string(&ItemKey::RecordingDate)
+            .map(|s| s.to_string())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| t.year().map(|y| format!("{y:04}")))
     });
+
+    let album = tag
+        .and_then(|t| t.album())
+        .map(|a| a.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|album_title| Album {
+            id: None,
+            title: album_title,
+            artists: tag
+                .and_then(|t| t.get_string(&ItemKey::AlbumArtist))
+                .map(split_artist_names)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|name| Artist {
+                    id: None,
+                    name,
+                    icon: None,
+                    references: Vec::new(),
+                })
+                .collect(),
+            album_type: shared::models::AlbumType::Unknown,
+            date: date.clone(),
+            cover: None,
+            references: Vec::new(),
+        });
 
     Track {
         id: None,
         needs_validation: false,
         validation_reason: None,
         soundome_id: None,
-        title: tag
-            .title()
-            .map_or("Unknown".to_string(), |title| title.to_string()),
-        artists: tag
-            .artists()
-            .map(|artists| {
-                artists
-                    .iter()
-                    .map(|artist| Artist {
-                        id: None,
-                        name: artist.to_string(),
-                        icon: None,
-                        references: Vec::new(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        album: tag.album_title().map(|album_title| Album {
-            id: None,
-            title: album_title.to_string(),
-            artists: tag
-                .album_artist()
-                .map(|artist| {
-                    artist
-                        .split(";")
-                        .map(|artist| Artist {
-                            id: None,
-                            name: artist.to_string(),
-                            icon: None,
-                            references: Vec::new(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            album_type: shared::models::AlbumType::Unknown,
-            date: date.clone(),
-            cover: None,
-            references: Vec::new(),
-        }),
-        genre: tag.genre().map(|genre| genre.to_string()),
+        title,
+        artists,
+        album,
+        genre: tag
+            .and_then(|t| t.genre())
+            .map(|g| g.trim().to_string())
+            .filter(|s| !s.is_empty()),
         date,
-        cover: None, // TODO
-        disc_number: tag.disc_number().map(|disc_number| disc_number as i32),
-        track_number: tag.track_number().map(|track_number| track_number as i32),
-        duration: tag.duration().map(|duration| duration as i32),
+        cover: None,
+        disc_number: tag.and_then(|t| t.disk()).map(|d| d as i32),
+        track_number: tag.and_then(|t| t.track()).map(|n| n as i32),
+        duration,
         label: None,
         file_path: None,
         references: Vec::new(),

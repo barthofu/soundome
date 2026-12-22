@@ -77,7 +77,7 @@ impl Provider for SoundCloud {
         file_name: &str,
         base_library_dir: PathBuf,
     ) -> Result<PathBuf, Error> {
-        match download_with_ytdlp(url, file_name, base_library_dir).await {
+        match download_with_ytdlp(url, file_name, base_library_dir, false).await {
             Err(Error::ExitCode { code, ref stderr }) if is_drm_error(stderr) => {
                 tracing::warn!(
                     "SoundCloud DRM protection detected (exit {}) for {}: {}",

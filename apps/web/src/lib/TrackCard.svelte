@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { getMatchCandidates, getYoutubeCandidates } from './api';
+  import { slide } from 'svelte/transition';
+  import { getMatchCandidates, getYoutubeCandidates, cleanTrackWithAI } from './api';
   import type { PendingValidationDto, PatchValidationBody, MatchCandidateDto } from './types';
-  import { lib } from './library/store.svelte';
   import ArtistMultiSelect from './library/ArtistMultiSelect.svelte';
+  import StatefulButton from './StatefulButton.svelte';
+  import PixelCover from './PixelCover.svelte';
 
   interface Props {
     track: PendingValidationDto;
@@ -12,12 +14,17 @@
 
   let { track, onApprove, onReject }: Props = $props();
 
+  const reduce =
+    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
   let editing = $state(false);
-  let busy = $state(false);
   let actionError: string | null = $state(null);
 
-  // Match candidates state
-  let showMatches = $state(false);
+  // Match candidates. MusicBrainz metadata matches are cheap and load
+  // automatically when the row scrolls in. The YouTube search (yt-dlp, several
+  // subprocesses per track) is expensive and would fire a burst for every
+  // visible DRM row, so those load on demand instead.
+  let matchesRequested = $state(false);
   let matchesLoading = $state(false);
   let matchCandidates: MatchCandidateDto[] = $state([]);
   let matchesError: string | null = $state(null);
@@ -31,9 +38,19 @@
   let editTrackNumber = $state('');
   let editDiscNumber = $state('');
   let editLabel = $state('');
-  let editProviderUrl = $state('');
+  let aiCleaning = $state(false);
+  let aiError: string | null = $state(null);
 
-  // Initialize edit fields from track and react to track changes
+  let cardEl: HTMLElement | undefined = $state();
+
+  let sourceUrl = $derived(
+    track.references.find((r) => r.ref_type === 'Source' && r.external_url)?.external_url ?? null,
+  );
+  let isPartialMatch = $derived(track.validation_reason === 'metadata_partial_match');
+  let isDrmProtected = $derived(track.validation_reason === 'soundcloud_drm_protected');
+  let showsCandidates = $derived(isPartialMatch || isDrmProtected);
+
+  // Keep edit fields in sync with the track.
   $effect(() => {
     editTitle = track.title;
     editArtists = track.artists.map((a) => a.name);
@@ -43,117 +60,62 @@
     editTrackNumber = track.track_number?.toString() ?? '';
     editDiscNumber = track.disc_number?.toString() ?? '';
     editLabel = track.label ?? '';
-    editProviderUrl = '';
   });
 
-  let cardEl: HTMLElement | undefined = $state();
-  let hovered = $state(false);
+  // Auto-load metadata candidates when the row nears the viewport (avoids firing
+  // a rate-limited MusicBrainz lookup for every pending track at once). DRM rows
+  // are skipped here; their expensive YouTube search loads on demand.
+  $effect(() => {
+    if (!cardEl || !showsCandidates || isDrmProtected) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          io.disconnect();
+          loadMatches();
+        }
+      },
+      { rootMargin: '300px' },
+    );
+    io.observe(cardEl);
+    return () => io.disconnect();
+  });
 
-  // 'e' to open edit when hovered, Escape to close it
+  // 'e' to edit / Escape to close, only while hovered / editing.
+  let hovered = $state(false);
   $effect(() => {
     if (!hovered || editing) return;
     function onKeydown(e: KeyboardEvent) {
       const tgt = e.target as HTMLElement;
       if (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT') return;
-      if (e.key === 'e') { e.preventDefault(); startEdit(); }
+      if (e.key === 'e') {
+        e.preventDefault();
+        startEdit();
+      }
     }
     document.addEventListener('keydown', onKeydown);
     return () => document.removeEventListener('keydown', onKeydown);
   });
-
   $effect(() => {
     if (!editing) return;
     function onKeydown(e: KeyboardEvent) {
-      if (e.key === 'Escape') { e.preventDefault(); editing = false; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        editing = false;
+      }
     }
     document.addEventListener('keydown', onKeydown);
     return () => document.removeEventListener('keydown', onKeydown);
   });
 
-  function startEdit() {
-    editTitle = track.title;
-    editArtists = track.artists.map((a) => a.name);
-    editAlbum = track.album?.title ?? '';
-    editGenre = track.genre ?? '';
-    editDate = track.date ?? '';
-    editTrackNumber = track.track_number?.toString() ?? '';
-    editDiscNumber = track.disc_number?.toString() ?? '';
-    editLabel = track.label ?? '';
-    editProviderUrl = '';
-    editing = true;
-  }
-
-  async function handleApprove() {
-    if (!onApprove) return;
-    busy = true;
-    actionError = null;
-    try {
-      const patch: PatchValidationBody = {};
-      if (editing) {
-        const t = editTitle.trim();
-        if (t && t !== track.title) patch.title = t;
-
-        const origArtists = track.artists.map((a) => a.name);
-        if (JSON.stringify(editArtists) !== JSON.stringify(origArtists) && editArtists.length > 0)
-          patch.artists = editArtists;
-
-        const al = editAlbum.trim();
-        if (al !== (track.album?.title ?? '')) patch.album_title = al || undefined;
-
-        const g = editGenre.trim();
-        if (g !== (track.genre ?? '')) patch.genre = g || undefined;
-
-        const d = editDate.trim();
-        if (d !== (track.date ?? '')) patch.date = d || undefined;
-
-        const tn = parseInt(editTrackNumber);
-        if (!isNaN(tn) && tn !== track.track_number) patch.track_number = tn;
-
-        const dn = parseInt(editDiscNumber);
-        if (!isNaN(dn) && dn !== track.disc_number) patch.disc_number = dn;
-
-        const lb = editLabel.trim();
-        if (lb !== (track.label ?? '')) patch.label = lb || undefined;
-
-        const providerUrl = editProviderUrl.trim();
-        if (providerUrl) patch.provider_url = providerUrl;
-      }
-      await onApprove(track.id, patch);
-    } catch (e: unknown) {
-      actionError = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function handleReject() {
-    if (!onReject) return;
-    busy = true;
-    actionError = null;
-    try {
-      await onReject(track.id);
-    } catch (e: unknown) {
-      actionError = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function toggleMatches() {
-    if (showMatches) {
-      showMatches = false;
-      return;
-    }
-    showMatches = true;
-    if (matchCandidates.length > 0) return; // already loaded
+  async function loadMatches() {
+    if (matchesRequested) return;
+    matchesRequested = true;
     matchesLoading = true;
     matchesError = null;
     try {
-      if (isDrmProtected) {
-        matchCandidates = await getYoutubeCandidates(track.id);
-      } else {
-        matchCandidates = await getMatchCandidates(track.id);
-      }
+      matchCandidates = isDrmProtected
+        ? await getYoutubeCandidates(track.id)
+        : await getMatchCandidates(track.id);
     } catch (e: unknown) {
       matchesError = e instanceof Error ? e.message : String(e);
     } finally {
@@ -161,621 +123,475 @@
     }
   }
 
-  async function selectCandidate(candidate: MatchCandidateDto) {
+  function startEdit() {
+    editing = true;
+  }
+
+  // These throw on failure; the StatefulButton catches it to show its error state
+  // and reports the reason via onError for the inline note.
+  async function approve() {
     if (!onApprove) return;
-    busy = true;
-    actionError = null;
+    const patch: PatchValidationBody = {};
+    if (editing) {
+      const t = editTitle.trim();
+      if (t && t !== track.title) patch.title = t;
+      const origArtists = track.artists.map((a) => a.name);
+      if (JSON.stringify(editArtists) !== JSON.stringify(origArtists) && editArtists.length > 0)
+        patch.artists = editArtists;
+      const al = editAlbum.trim();
+      if (al !== (track.album?.title ?? '')) patch.album_title = al || undefined;
+      const g = editGenre.trim();
+      if (g !== (track.genre ?? '')) patch.genre = g || undefined;
+      const d = editDate.trim();
+      if (d !== (track.date ?? '')) patch.date = d || undefined;
+      const tn = parseInt(editTrackNumber);
+      if (!isNaN(tn) && tn !== track.track_number) patch.track_number = tn;
+      const dn = parseInt(editDiscNumber);
+      if (!isNaN(dn) && dn !== track.disc_number) patch.disc_number = dn;
+      const lb = editLabel.trim();
+      if (lb !== (track.label ?? '')) patch.label = lb || undefined;
+    }
+    await onApprove(track.id, patch);
+  }
+
+  async function reject() {
+    if (!onReject) return;
+    await onReject(track.id);
+  }
+
+  // Ask the AI backend to clean the messy title/artists into a review-ready
+  // suggestion, then fill the edit form with it. Non-destructive: the user still
+  // reviews and clicks Save & approve. Errors surface inline (e.g. AI not
+  // configured) without touching the fields.
+  async function aiClean() {
+    aiCleaning = true;
+    aiError = null;
     try {
-      const patch: PatchValidationBody = {};
-
-      if (isDrmProtected) {
-        // DRM track: only supply the provider URL for download — keep existing SoundCloud metadata.
-        const providerRef = candidate.references.find(
-          (r) => r.ref_type === 'Provider' && r.external_url,
-        );
-        if (!providerRef?.external_url) return;
-        patch.provider_url = providerRef.external_url;
-      } else {
-        // Metadata candidate: apply full metadata from the match.
-        patch.title = candidate.title;
-        patch.artists = candidate.artists.map((a) => a.name);
-        patch.album_title = candidate.album?.title ?? undefined;
-        patch.genre = candidate.genre ?? undefined;
-        patch.date = candidate.date ?? undefined;
-        patch.track_number = candidate.track_number ?? undefined;
-        patch.disc_number = candidate.disc_number ?? undefined;
-        patch.label = candidate.label ?? undefined;
-      }
-
-      await onApprove(track.id, patch);
+      const res = await cleanTrackWithAI(track.id, { title: editTitle, artists: editArtists });
+      editTitle = res.title;
+      editArtists = res.artists;
     } catch (e: unknown) {
-      actionError = e instanceof Error ? e.message : String(e);
+      aiError = e instanceof Error ? e.message : String(e);
     } finally {
-      busy = false;
+      aiCleaning = false;
     }
   }
 
-  function formatDuration(seconds: number | null): string {
-    if (!seconds) return '—';
+  async function selectCandidate(candidate: MatchCandidateDto) {
+    if (!onApprove) return;
+    const patch: PatchValidationBody = {};
+    if (isDrmProtected) {
+      const providerRef = candidate.references.find(
+        (r) => r.ref_type === 'Provider' && r.external_url,
+      );
+      if (!providerRef?.external_url) throw new Error('This result has no downloadable source.');
+      patch.provider_url = providerRef.external_url;
+    } else {
+      patch.title = candidate.title;
+      patch.artists = candidate.artists.map((a) => a.name);
+      patch.album_title = candidate.album?.title ?? undefined;
+      patch.genre = candidate.genre ?? undefined;
+      patch.date = candidate.date ?? undefined;
+      patch.track_number = candidate.track_number ?? undefined;
+      patch.disc_number = candidate.disc_number ?? undefined;
+      patch.label = candidate.label ?? undefined;
+    }
+    await onApprove(track.id, patch);
+  }
+
+  function dur(seconds: number | null | undefined): string | null {
+    if (!seconds) return null;
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return `${m}:${s.toString().padStart(2, '0')}`;
   }
-
   function artistNames(): string {
     return track.artists.map((a) => a.name).join(', ') || '—';
   }
-
-  function formatScore(score: number): string {
-    return `${Math.round(score * 100)}%`;
+  function scoreLevel(score: number): 'high' | 'mid' | 'low' {
+    if (score >= 0.75) return 'high';
+    if (score >= 0.5) return 'mid';
+    return 'low';
   }
-
-  let sourceUrl = $derived(
-    track.references.find((r) => r.ref_type === 'Source' && r.external_url)?.external_url ?? null
-  );
-
-  let isPartialMatch = $derived(track.validation_reason === 'metadata_partial_match');
-  let isDrmProtected = $derived(track.validation_reason === 'soundcloud_drm_protected');
-
-  function reasonLabel(reason: string | null): string {
-    switch (reason) {
-      case 'metadata_partial_match':   return 'Partial metadata match — confirm or pick a candidate';
-      case 'metadata_no_match':        return 'No metadata match found — edit manually before approving';
-      case 'soundcloud_drm_protected': return 'SoundCloud DRM — select a YouTube source to download';
-      default:                         return reason ?? '';
-    }
+  function candProviderUrl(c: MatchCandidateDto): string | null {
+    return c.references?.find((r) => r.external_url)?.external_url ?? null;
   }
+  let coverSrc = $derived(track.cover && /^(https?:\/\/|\/)/.test(track.cover) ? track.cover : null);
 </script>
 
-<article class="track-card" class:editing bind:this={cardEl}
-  onmouseenter={() => hovered = true}
-  onmouseleave={() => hovered = false}>
-  <div class="cover">
-    {#if track.cover}
-      <img src={track.cover} alt="cover" />
-    {:else}
-      <div class="cover-placeholder">♪</div>
-    {/if}
-  </div>
+<article
+  class="vcard"
+  class:editing
+  bind:this={cardEl}
+  onmouseenter={() => (hovered = true)}
+  onmouseleave={() => (hovered = false)}
+  out:slide={{ duration: reduce ? 0 : 240 }}
+>
+  <div class="vcard-head">
+    <div class="cover-wrap vcover">
+      <PixelCover src={coverSrc} seed="track:{track.id}" />
+    </div>
 
-  <div class="body">
-    {#if editing}
-       <div class="edit-form">
-         <div class="field">
-           <label for="edit-title">Title</label>
-           <input id="edit-title" bind:value={editTitle} placeholder="Title" />
-         </div>
+    <div class="main">
+      {#if editing}
+        <div class="edit-form">
           <div class="field">
-            <label for="edit-artists">Artists</label>
-            <ArtistMultiSelect
-              value={editArtists}
-              onChange={(names) => { editArtists = names; }}
-            />
-          </div>
-         <div class="field">
-           <label for="edit-album">Album</label>
-           <input id="edit-album" bind:value={editAlbum} placeholder="Album title" />
-         </div>
-         <div class="field-row">
-           <div class="field">
-             <label for="edit-genre">Genre</label>
-             <input id="edit-genre" bind:value={editGenre} placeholder="Genre" />
-           </div>
-           <div class="field">
-             <label for="edit-date">Date</label>
-             <input id="edit-date" bind:value={editDate} placeholder="YYYY-MM-DD" />
-           </div>
-           <div class="field narrow">
-             <label for="edit-track-number">Track #</label>
-             <input id="edit-track-number" bind:value={editTrackNumber} placeholder="1" type="number" min="1" />
-           </div>
-           <div class="field narrow">
-             <label for="edit-disc-number">Disc #</label>
-             <input id="edit-disc-number" bind:value={editDiscNumber} placeholder="1" type="number" min="1" />
-           </div>
-         </div>
-          <div class="field">
-            <label for="edit-label">Label</label>
-            <input id="edit-label" bind:value={editLabel} placeholder="Label" />
+            <label for="edit-title-{track.id}">Title</label>
+            <input id="edit-title-{track.id}" type="text" bind:value={editTitle} placeholder="Title" />
           </div>
           <div class="field">
-            <label for="edit-provider-url">
-              Fallback YouTube / YouTube Music URL (if staged audio is missing)
-            </label>
-            <input
-              id="edit-provider-url"
-              bind:value={editProviderUrl}
-              placeholder="https://www.youtube.com/watch?v=…"
-              type="url"
-            />
+            <label for="edit-artists-{track.id}">Artists</label>
+            <ArtistMultiSelect value={editArtists} onChange={(names) => (editArtists = names)} />
           </div>
-        </div>
-    {:else}
-      <div class="info">
-        <div class="row main">
-          {#if sourceUrl}
-            <a class="title" href={sourceUrl} target="_blank" rel="noopener noreferrer">{track.title}</a>
-          {:else}
-            <span class="title">{track.title}</span>
-          {/if}
-          <span class="artists">{artistNames()}</span>
-        </div>
-
-        <div class="row meta">
-          {#if track.album}
-            <span class="chip">💿 {track.album.title}</span>
-          {/if}
-          {#if track.date}
-            <span class="chip">📅 {track.date}</span>
-          {/if}
-          {#if track.genre}
-            <span class="chip">🎵 {track.genre}</span>
-          {/if}
-          {#if track.duration}
-            <span class="chip">⏱ {formatDuration(track.duration)}</span>
-          {/if}
-        </div>
-
-        {#if track.validation_reason}
-          <div class="reason">
-            ⚠️ {reasonLabel(track.validation_reason)}
-          </div>
-        {/if}
-
-        {#if track.file_path}
-          <div class="filepath">
-            <code>{track.file_path}</code>
-          </div>
-        {/if}
-      </div>
-    {/if}
-
-    {#if onApprove || onReject}
-      <div class="actions">
-        <div class="actions-left">
-          {#if editing}
-            <button class="btn-ghost" onclick={() => (editing = false)} disabled={busy}>
-              Cancel
-            </button>
-          {:else}
-            <button class="btn-ghost btn-edit" onclick={startEdit} disabled={busy}>
-              Edit
-            </button>
-            {#if isPartialMatch}
-              <button class="btn-ghost btn-matches" onclick={toggleMatches} disabled={busy}>
-                {showMatches ? 'Hide matches' : 'Show matches'}
-              </button>
+          <button type="button" class="btn-secondary btn-sm ai-clean" onclick={aiClean} disabled={aiCleaning}>
+            {#if aiCleaning}
+              <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Cleaning…
+            {:else}
+              Clean title &amp; artists with AI
             {/if}
-            {#if isDrmProtected}
-              <button class="btn-ghost btn-youtube" onclick={toggleMatches} disabled={busy}>
-                {showMatches ? 'Hide YouTube results' : 'Find on YouTube'}
-              </button>
-            {/if}
+          </button>
+          {#if aiError}
+            <p class="inline-error" role="alert">
+              <i class="pxi pxi-square-alert" aria-hidden="true"></i>{aiError}
+            </p>
           {/if}
+          <div class="field">
+            <label for="edit-album-{track.id}">Album</label>
+            <input id="edit-album-{track.id}" type="text" bind:value={editAlbum} placeholder="Album" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="edit-genre-{track.id}">Genre</label>
+              <input id="edit-genre-{track.id}" type="text" bind:value={editGenre} placeholder="Genre" />
+            </div>
+            <div class="field">
+              <label for="edit-date-{track.id}">Date</label>
+              <input id="edit-date-{track.id}" type="text" class="mono-input" bind:value={editDate} placeholder="YYYY-MM-DD" />
+            </div>
+            <div class="field narrow">
+              <label for="edit-tn-{track.id}">Track #</label>
+              <input id="edit-tn-{track.id}" class="mono-input" bind:value={editTrackNumber} type="number" min="1" />
+            </div>
+            <div class="field narrow">
+              <label for="edit-dn-{track.id}">Disc #</label>
+              <input id="edit-dn-{track.id}" class="mono-input" bind:value={editDiscNumber} type="number" min="1" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="edit-label-{track.id}">Label</label>
+            <input id="edit-label-{track.id}" type="text" bind:value={editLabel} placeholder="Label" />
+          </div>
         </div>
-        <div class="actions-right">
-          {#if onReject}
-            <button class="btn-reject" onclick={handleReject} disabled={busy}>
-              {busy ? '…' : 'Reject'}
-            </button>
-          {/if}
-          {#if onApprove}
-            <button class="btn-approve" onclick={handleApprove} disabled={busy}>
-              {busy ? '…' : 'Approve'}
-            </button>
-          {/if}
-        </div>
-      </div>
-    {/if}
-
-    {#if actionError}
-      <p class="action-error matches-error" role="alert">{actionError}</p>
-    {/if}
-
-    {#if showMatches}
-      <div class="matches-panel">
-        {#if matchesLoading}
-          <p class="matches-status">{isDrmProtected ? 'Searching YouTube…' : 'Searching metadata providers…'}</p>
-        {:else if matchesError}
-          <p class="matches-status matches-error">{matchesError}</p>
-        {:else if matchCandidates.length === 0}
-          <p class="matches-status">No candidates found</p>
+      {:else}
+        {#if sourceUrl}
+          <a class="title" href={sourceUrl} target="_blank" rel="noopener noreferrer">{track.title}</a>
         {:else}
-          <p class="matches-count">{matchCandidates.length} candidate{matchCandidates.length > 1 ? 's' : ''} found</p>
-           <ul class="matches-list">
-             {#each matchCandidates as candidate, i}
-               <li class="match-item">
-                 <div class="match-info">
-                   <div class="match-main">
-                     {#if candidate.references && candidate.references.some(r => r.external_url)}
-                       {@const providerUrl = candidate.references.find(r => r.external_url)?.external_url}
-                       <a class="match-title" href={providerUrl} target="_blank" rel="noopener noreferrer">{candidate.title}</a>
-                     {:else}
-                       <span class="match-title">{candidate.title}</span>
-                     {/if}
-                     <span class="match-artists">{candidate.artists.map(a => a.name).join(', ')}</span>
-                   </div>
-                   <div class="match-meta">
-                     {#if candidate.album}
-                       <span class="chip">💿 {candidate.album.title}</span>
-                     {/if}
-                     {#if candidate.date}
-                       <span class="chip">📅 {candidate.date}</span>
-                     {/if}
-                     {#if candidate.duration}
-                       <span class="chip">⏱ {formatDuration(candidate.duration)}</span>
-                     {/if}
-                     <span class="chip match-score">{formatScore(candidate.score)}</span>
-                     <span class="chip match-provider">{candidate.provider}</span>
-                   </div>
-                 </div>
-                 <button class="btn-select" onclick={() => selectCandidate(candidate)} disabled={busy}>
-                   Select
-                 </button>
-               </li>
-             {/each}
-           </ul>
+          <span class="title">{track.title}</span>
         {/if}
-      </div>
-    {/if}
+        <div class="artist">{artistNames()}</div>
+        {#if track.album?.title || track.date || dur(track.duration)}
+          <div class="meta">
+            {#if track.album?.title}<span class="meta-text">{track.album.title}</span>{/if}
+            {#if track.date}<span class="meta-data">{track.date}</span>{/if}
+            {#if dur(track.duration)}<span class="meta-data">{dur(track.duration)}</span>{/if}
+          </div>
+        {/if}
+      {/if}
+    </div>
+
+    <div class="actions">
+      {#if editing}
+        <button type="button" class="btn-cancel" onclick={() => (editing = false)}>Cancel</button>
+        {#if onApprove}
+          <StatefulButton
+            variant="primary"
+            label="Save & approve"
+            action={approve}
+            onError={(m) => (actionError = m)}
+          />
+        {/if}
+      {:else}
+        <button type="button" class="btn-secondary" onclick={startEdit} title="Edit metadata (e)">
+          <i class="pxi pxi-pencil" aria-hidden="true"></i>Edit
+        </button>
+        {#if onReject}
+          <StatefulButton
+            variant="danger"
+            label="Reject"
+            action={reject}
+            onError={(m) => (actionError = m)}
+          />
+        {/if}
+        {#if onApprove}
+          <StatefulButton
+            variant="primary"
+            label="Approve"
+            action={approve}
+            onError={(m) => (actionError = m)}
+          />
+        {/if}
+      {/if}
+    </div>
   </div>
+
+  {#if actionError}
+    <p class="inline-error row-error" role="alert">
+      <i class="pxi pxi-square-alert" aria-hidden="true"></i>{actionError}
+    </p>
+  {/if}
+
+  {#if showsCandidates && !editing}
+    <div class="cands">
+      {#if isDrmProtected && !matchesRequested}
+        <button type="button" class="btn-secondary btn-sm" onclick={loadMatches}>
+          <i class="pxi pxi-search" aria-hidden="true"></i>Find YouTube sources
+        </button>
+      {:else if matchesLoading}
+        <p class="cand-status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Finding matches…</p>
+      {:else if matchesError}
+        <p class="cand-status inline-error"><i class="pxi pxi-square-alert" aria-hidden="true"></i>{matchesError}</p>
+      {:else if matchCandidates.length === 0}
+        <p class="cand-status">No candidates found</p>
+      {:else}
+        <ul class="cand-list">
+          {#each matchCandidates as candidate (candidate.title + candidate.provider + candidate.score)}
+            {@const purl = candProviderUrl(candidate)}
+            <li class="cand">
+              <div class="cand-main">
+                <div class="cand-title-line">
+                  {#if purl}
+                    <a class="cand-title" href={purl} target="_blank" rel="noopener noreferrer">{candidate.title}</a>
+                  {:else}
+                    <span class="cand-title">{candidate.title}</span>
+                  {/if}
+                  <span class="cand-artist">{candidate.artists.map((a) => a.name).join(', ')}</span>
+                </div>
+                <div class="meta">
+                  <span class="cand-score" data-lvl={scoreLevel(candidate.score)}>{Math.round(candidate.score * 100)}%</span>
+                  {#if candidate.provider}<span class="cand-provider">{candidate.provider}</span>{/if}
+                  {#if candidate.album?.title}<span class="meta-text">{candidate.album.title}</span>{/if}
+                  {#if candidate.date}<span class="meta-data">{candidate.date}</span>{/if}
+                  {#if dur(candidate.duration)}<span class="meta-data">{dur(candidate.duration)}</span>{/if}
+                </div>
+              </div>
+              <StatefulButton
+                variant="primary"
+                size="sm"
+                label="Select"
+                action={() => selectCandidate(candidate)}
+                onError={(m) => (actionError = m)}
+              />
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
 </article>
 
 <style>
-  .track-card {
-    display: flex;
-    gap: 1rem;
-    padding: 1rem;
-    background: var(--surface);
+  /* One hairline panel per pending track; candidates are hairline rows inside it. */
+  .vcard {
+    padding: 16px;
     border: 1px solid var(--border);
-    border-radius: 8px;
-    transition: border-color 0.15s;
+    border-radius: var(--radius-card);
+    transition: border-color var(--motion-fast) var(--ease-out);
   }
+  .vcard:hover { border-color: var(--border-strong); }
+  .vcard.editing { border-color: var(--border-heavy); }
 
-  .track-card.editing {
-    border-color: var(--accent);
+  .vcard-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
   }
-
-  .cover {
+  .vcover {
     flex-shrink: 0;
-    width: 72px;
-    height: 72px;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--surface-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    width: 56px;
+    height: 56px;
   }
 
-  .cover img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .cover-placeholder {
-    font-size: 1.8rem;
-    color: var(--muted);
-  }
-
-  .body {
+  .main {
     flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 0.6rem;
     min-width: 0;
-  }
-
-  /* ---- read-only info ---- */
-
-  .info {
     display: flex;
     flex-direction: column;
-    gap: 0.4rem;
+    gap: 2px;
   }
-
-  .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: baseline;
-  }
-
   .title {
+    font-size: 15px;
     font-weight: 600;
-    font-size: 1rem;
-  }
-
-  a.title {
-    color: inherit;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    color: var(--text-bright);
     text-decoration: none;
+    overflow-wrap: anywhere;
   }
-
-  a.title:hover {
-    text-decoration: underline;
-  }
-
-  .artists {
-    font-size: 0.875rem;
+  a.title:hover { color: var(--accent); text-decoration: underline; }
+  .artist {
+    font-size: 14px;
+    line-height: 1.35;
     color: var(--muted);
-  }
-
-  .chip {
-    font-size: 0.75rem;
-    padding: 0.2rem 0.5rem;
-    background: var(--surface-2);
-    border-radius: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .reason {
-    font-size: 0.75rem;
-    color: var(--warning, #f59e0b);
-  }
-
-  .filepath {
-    font-size: 0.7rem;
-    color: var(--muted);
-    word-break: break-all;
-  }
-
-  /* ---- edit form ---- */
-
-  .edit-form {
+  /* Metadata line: words in Geist, data in Geist Mono, split by a quiet dot. */
+  .meta {
     display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-    flex: 1;
-  }
-
-  .field.narrow {
-    flex: 0 0 80px;
-  }
-
-  .field-row {
-    display: flex;
-    gap: 0.5rem;
     flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 0;
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted-2);
   }
-
-  label {
-    font-size: 0.7rem;
-    font-weight: 600;
+  .meta > * + *::before {
+    content: '·';
+    margin: 0 8px;
+    font-family: var(--font-body);
+    color: var(--muted-2);
+  }
+  .meta-text { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  .meta-data,
+  .cand-score,
+  .cand-provider {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cand-provider {
+    font-size: 11px;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
   }
-
-  /* .hint {
-    font-weight: 400;
-    text-transform: none;
-    letter-spacing: 0;
-    opacity: 0.7;
-  } */
-
-  input {
-    padding: 0.35rem 0.5rem;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: inherit;
-    font-size: 0.875rem;
-    width: 100%;
-    box-sizing: border-box;
-  }
-
-  input:focus {
-    outline: none;
-    border-color: var(--accent);
-  }
-
-  /* ---- actions ---- */
 
   .actions {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .inline-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+  .inline-error .pxi {
+    flex-shrink: 0;
+    margin-top: 1px;
+    font-size: 16px;
+  }
+  .row-error { margin: 10px 0 0 70px; }
+
+  /* Candidates: indented under the title, flat rows split by hairlines. */
+  .cands {
+    margin: 12px 0 0 70px;
+  }
+  .cand-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .cand-status .pxi { font-size: 16px; }
+  .cand-status.inline-error { color: var(--error); }
+  .cand-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--border-soft);
+  }
+  .cand {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
-    padding-top: 0.25rem;
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-soft);
   }
-
-  .actions-left,
-  .actions-right {
+  .cand:last-child { border-bottom: none; padding-bottom: 0; }
+  .cand-main { min-width: 0; }
+  .cand-title-line {
     display: flex;
-    gap: 0.4rem;
-  }
-
-  button {
-    padding: 0.3rem 0.8rem;
-    border-radius: 5px;
-    font-size: 0.8rem;
-    font-weight: 500;
-    cursor: pointer;
-    border: 1px solid transparent;
-    transition: opacity 0.1s;
-  }
-
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .btn-ghost {
-    background: transparent;
-    border-color: var(--border);
-    color: var(--muted);
-  }
-
-  .btn-ghost:hover:not(:disabled) {
-    background: var(--surface-2);
-    color: inherit;
-  }
-
-  .btn-approve {
-    background: #16a34a;
-    color: #fff;
-  }
-
-  .btn-approve:hover:not(:disabled) {
-    opacity: 0.85;
-  }
-
-  .btn-reject {
-    background: transparent;
-    border-color: #dc2626;
-    color: #dc2626;
-  }
-
-  .btn-reject:hover:not(:disabled) {
-    background: #dc2626;
-    color: #fff;
-  }
-
-  .btn-matches {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .btn-matches:hover:not(:disabled) {
-    background: var(--accent);
-    color: #fff;
-  }
-
-  .btn-youtube {
-    border-color: #dc2626;
-    color: #dc2626;
-  }
-
-  .btn-youtube:hover:not(:disabled) {
-    background: #dc2626;
-    color: #fff;
-  }
-
-  /* ---- matches panel ---- */
-
-  .matches-panel {
-    margin-top: 0.75rem;
-    padding: 0.75rem;
-    background: var(--surface-2);
-    border-radius: 6px;
-    border: 1px solid var(--border);
-  }
-
-  .matches-status {
-    font-size: 0.8rem;
-    color: var(--muted);
-    text-align: center;
-    margin: 0;
-    padding: 0.5rem 0;
-  }
-
-  .matches-error {
-    color: var(--error);
-  }
-
-  .action-error {
-    font-size: 0.8rem;
-    margin: 0;
-  }
-
-  .matches-count {
-    font-size: 0.75rem;
-    color: var(--muted);
-    margin: 0 0 0.5rem 0;
-  }
-
-  .matches-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .match-item {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    transition: border-color 0.15s;
-  }
-
-  .match-item:hover {
-    border-color: var(--accent);
-  }
-
-  .match-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .match-main {
-    display: flex;
-    gap: 0.5rem;
     align-items: baseline;
     flex-wrap: wrap;
+    gap: 2px 10px;
   }
-
-  .match-title {
-    font-weight: 600;
-    font-size: 0.875rem;
-  }
-
-  a.match-title {
-    color: inherit;
+  .cand-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-bright);
     text-decoration: none;
   }
-
-  a.match-title:hover {
-    color: var(--accent);
-    text-decoration: underline;
-  }
-
-  .match-artists {
-    font-size: 0.8rem;
+  a.cand-title:hover { color: var(--accent); text-decoration: underline; }
+  .cand-artist {
+    font-size: 13px;
     color: var(--muted);
   }
+  .cand .meta { margin-top: 2px; }
+  .cand-score { color: var(--muted-2); }
+  .cand-score[data-lvl='high'] { color: var(--success); }
+  .cand-score[data-lvl='mid'] { color: var(--warning); }
 
-  .match-meta {
+  /* Edit form: global fields, layout only here. */
+  .edit-form {
     display: flex;
-    gap: 0.3rem;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 620px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .field.narrow { max-width: 96px; }
+  .field label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .field-row {
+    display: flex;
     flex-wrap: wrap;
+    gap: 12px;
+  }
+  .mono-input {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .ai-clean { align-self: flex-start; }
+
+  @media (max-width: 640px) {
+    .row-error,
+    .cands { margin-left: 0; }
   }
 
-  .match-score {
-    background: #16a34a22;
-    color: #16a34a;
-    font-weight: 600;
-  }
-
-  .match-provider {
-    background: var(--accent-muted, rgba(99, 102, 241, 0.15));
-    color: var(--accent);
-  }
-
-  .btn-select {
-    flex-shrink: 0;
-    background: #16a34a;
-    color: #fff;
-    font-size: 0.75rem;
-    padding: 0.25rem 0.6rem;
-  }
-
-  .btn-select:hover:not(:disabled) {
-    opacity: 0.85;
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .vcard { padding: 14px; }
+    .vcard-head { flex-wrap: wrap; }
+    .main { flex-basis: calc(100% - 70px); }
+    .actions { width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+    .cand-title, .cand-artist { overflow-wrap: anywhere; }
+    .cand { flex-wrap: wrap; gap: 8px; }
+    .cand-main { flex-basis: 100%; }
+    .cand :global(.sbtn) { margin-left: auto; }
+    .field-row .field { flex: 1 1 120px; }
+    .field.narrow { max-width: none; }
+    .ai-clean { min-height: 44px; }
   }
 </style>

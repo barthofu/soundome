@@ -71,6 +71,14 @@ pub enum QueuedJob {
         url: String,
         responder: oneshot::Sender<SoundomeResult<Track>>,
     },
+    /// One-shot: (re)embed cover art into every library file in place.
+    EmbedArtwork {
+        task_id: i32,
+    },
+    /// One-shot: compute and store a Chromaprint fingerprint for every library file.
+    BackfillFingerprints {
+        task_id: i32,
+    },
 }
 
 /// Handle used by producers to enqueue jobs on the shared serial worker.
@@ -158,6 +166,17 @@ impl TaskExecutor {
         rx
     }
 
+    /// Enqueue a one-shot artwork backfill (tracked by `task_id`). Non-blocking.
+    pub fn enqueue_embed_artwork(&self, task_id: i32) {
+        self.send(QueuedJob::EmbedArtwork { task_id });
+    }
+
+    /// Enqueue a one-shot acoustic-fingerprint backfill (tracked by `task_id`).
+    /// Non-blocking.
+    pub fn enqueue_backfill_fingerprints(&self, task_id: i32) {
+        self.send(QueuedJob::BackfillFingerprints { task_id });
+    }
+
     fn send(&self, job: QueuedJob) {
         if let Err(err) = self.sender.send(job) {
             // The receiver only closes if the worker thread panicked, which
@@ -235,7 +254,22 @@ async fn run_job(
                 .download_service
                 .ingest_local_dir(conn, &ingest_dir, task_id)
                 .await;
-            finalize_task(services, registry, conn, task_id, result);
+            let had_errors = matches!(&result, Ok(n) if *n > 0);
+            if result.is_ok()
+                && !had_errors
+                && ingest_dir.components().any(|c| c.as_os_str() == "_uploads")
+                && ingest_dir.file_name().is_some_and(|n| n != "_uploads")
+            {
+                if let Err(e) = std::fs::remove_dir_all(&ingest_dir) {
+                    tracing::warn!("Failed to clean upload session dir {:?}: {}", ingest_dir, e);
+                }
+            } else if had_errors {
+                tracing::warn!(
+                    "Ingest of {:?} finished with errors; keeping the upload session so the failed files can be retried",
+                    ingest_dir
+                );
+            }
+            finalize_task(services, registry, conn, task_id, result.map(|_| ()));
         }
         QueuedJob::ReferenceAudit {
             task_id,
@@ -256,6 +290,28 @@ async fn run_job(
             // Ignore send errors: the caller may have already given up (client
             // dropped the connection). Nothing else to do.
             let _ = responder.send(result);
+        }
+        QueuedJob::EmbedArtwork { task_id } => {
+            mark_running(services, conn, task_id);
+            let result = services
+                .download_service
+                .backfill_artwork(conn, Some(task_id))
+                .await;
+            if let Ok(summary) = &result {
+                tracing::info!("Artwork backfill finished: {:?}", summary);
+            }
+            finalize_task(services, registry, conn, task_id, result.map(|_| ()));
+        }
+        QueuedJob::BackfillFingerprints { task_id } => {
+            mark_running(services, conn, task_id);
+            let result = services
+                .download_service
+                .backfill_fingerprints(conn, Some(task_id))
+                .await;
+            if let Ok(summary) = &result {
+                tracing::info!("Fingerprint backfill finished: {:?}", summary);
+            }
+            finalize_task(services, registry, conn, task_id, result.map(|_| ()));
         }
     }
 }

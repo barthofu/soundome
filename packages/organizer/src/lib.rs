@@ -84,21 +84,25 @@ pub fn move_track_file(track: &mut Track, base_library_dir: &str) -> SoundomeRes
 
     let destination_path = target_folder.join(new_file_name);
 
-    fs::create_dir_all(&target_folder).unwrap();
-
-    // If destination exists, remove it first to force replace
-    if destination_path.exists() {
-        fs::remove_file(&destination_path)
-            .map_err(|e| Error::Custom(format!("Failed to remove existing file: {}", e)))?;
-    }
+    fs::create_dir_all(&target_folder).map_err(|e| {
+        Error::Custom(format!(
+            "Failed to create library folder {:?}: {}",
+            target_folder, e
+        ))
+    })?;
 
     let old_path = file_path.clone();
-    fs::rename(file_path, &destination_path)
-        .map(|_| {
-            tracing::info!("File moved successfully");
-            track.file_path = Some(destination_path);
-        })
+
+    if old_path == destination_path {
+        tracing::debug!("File already at destination {:?}", destination_path);
+        track.file_path = Some(destination_path);
+        return Ok(());
+    }
+
+    fs::rename(&old_path, &destination_path)
         .map_err(|e| Error::Custom(format!("Failed to move file: {}", e)))?;
+    tracing::info!("File moved successfully");
+    track.file_path = Some(destination_path);
 
     // Best-effort cleanup: remove empty parent directories from the old location
     if let Err(e) = cleanup_empty_parent_dirs(&old_path, base_library_dir) {

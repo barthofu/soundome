@@ -86,11 +86,37 @@ pub enum Error {
     ProcessTimeout,
     #[error("task cancelled")]
     Cancelled,
-    #[error("process error")]
+    #[error("{}", subprocess_error_reason(&.stderr))]
     ExitCode { code: i32, stderr: String },
 
     #[error("SoundCloud track is DRM protected and cannot be downloaded directly: {0}")]
     SoundCloudDrmProtected(String),
+}
+
+fn subprocess_error_reason(stderr: &str) -> String {
+    let line = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev()
+        .find(|l| l.starts_with("ERROR:"))
+        .or_else(|| stderr.lines().map(str::trim).rev().find(|l| !l.is_empty()));
+    match line {
+        Some(l) => {
+            let msg = l.strip_prefix("ERROR:").map(str::trim).unwrap_or(l);
+            let msg = match msg.strip_prefix('[').and_then(|r| r.split_once("] ")) {
+                Some((_, after)) => after.split_once(": ").map(|(_, m)| m).unwrap_or(after),
+                None => msg,
+            };
+            let trimmed = msg.trim();
+            if trimmed.is_empty() {
+                "process failed with no error output".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
+        None => "process failed with no error output".to_string(),
+    }
 }
 
 #[cfg(feature = "diesel_integration")]

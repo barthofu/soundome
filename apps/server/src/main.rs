@@ -14,7 +14,7 @@ use soundome_server::utils::{
     cancellation::CancellationRegistry, database::Db, task_executor::TaskExecutor,
 };
 use soundome_server::{
-    middlewares::cors::Cors,
+    middlewares::{cache_control::CacheControl, cors::Cors},
     routes::{self, errors},
 };
 
@@ -23,6 +23,116 @@ fn get_docs() -> SwaggerUIConfig {
         url: "../api/openapi.json".to_string(),
         ..Default::default()
     }
+}
+
+fn backfill_waveforms(services: &ServiceLayer, db_url: &str) {
+    use std::time::Duration;
+    std::thread::sleep(Duration::from_secs(20));
+
+    let mut conn = database::init_connection(db_url);
+    let tracks = match services.track_service.get_all_finalized(&mut conn) {
+        Ok(tracks) => tracks,
+        Err(e) => {
+            tracing::warn!("Waveform backfill: could not list tracks: {e}");
+            return;
+        }
+    };
+    drop(conn);
+
+    let pending: Vec<(i32, std::path::PathBuf)> = tracks
+        .into_iter()
+        .filter_map(|t| Some((t.id?, t.file_path?)))
+        .filter(|(id, path)| !routes::tracks::waveform_is_cached(*id, path))
+        .collect();
+    if pending.is_empty() {
+        tracing::info!("Waveform backfill: all tracks already cached");
+        return;
+    }
+
+    let total = pending.len();
+    let mut ok = 0usize;
+    for (id, path) in &pending {
+        match routes::tracks::waveform_peaks_cached(*id, path) {
+            Ok(_) => ok += 1,
+            Err(e) => tracing::debug!("Waveform backfill: track {id} failed: {e}"),
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    tracing::info!("Waveform backfill complete: {ok}/{total} newly cached");
+}
+
+fn backfill_covers(services: &ServiceLayer, db_url: &str) {
+    use std::time::Duration;
+    std::thread::sleep(Duration::from_secs(30));
+
+    let mut conn = database::init_connection(db_url);
+    let tracks = match services.track_service.get_all(&mut conn) {
+        Ok(tracks) => tracks,
+        Err(e) => {
+            tracing::warn!("Cover backfill: could not list tracks: {e}");
+            return;
+        }
+    };
+    drop(conn);
+
+    let px = routes::tracks::COVER_THUMB_PX;
+    let pending: Vec<(i32, std::path::PathBuf)> = tracks
+        .into_iter()
+        .filter_map(|t| Some((t.id?, t.file_path?)))
+        .filter(|(id, path)| !routes::tracks::cover_is_cached(*id, path, px))
+        .collect();
+    if pending.is_empty() {
+        tracing::info!("Cover backfill: all tracks already cached");
+        return;
+    }
+
+    let total = pending.len();
+    let mut ok = 0usize;
+    for (id, path) in &pending {
+        if routes::tracks::cover_cached(*id, path, px).is_some() {
+            ok += 1;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+
+    tracing::info!("Cover backfill complete: {ok}/{total} newly cached");
+}
+
+fn backfill_loudness(services: &ServiceLayer, db_url: &str) {
+    use std::time::Duration;
+    std::thread::sleep(Duration::from_secs(40));
+
+    let mut conn = database::init_connection(db_url);
+    let tracks = match services.track_service.get_all(&mut conn) {
+        Ok(tracks) => tracks,
+        Err(e) => {
+            tracing::warn!("Loudness backfill: could not list tracks: {e}");
+            return;
+        }
+    };
+    drop(conn);
+
+    let pending: Vec<(i32, std::path::PathBuf)> = tracks
+        .into_iter()
+        .filter_map(|t| Some((t.id?, t.file_path?)))
+        .filter(|(id, path)| !routes::tracks::loudness_is_cached(*id, path))
+        .collect();
+    if pending.is_empty() {
+        tracing::info!("Loudness backfill: all tracks already measured");
+        return;
+    }
+
+    let total = pending.len();
+    let mut ok = 0usize;
+    for (id, path) in &pending {
+        if routes::tracks::loudness_cached(*id, path).is_some() {
+            ok += 1;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+
+    tracing::info!("Loudness backfill complete: {ok}/{total} newly measured");
 }
 
 #[dotenvy::load(path = "./.env", required = false)]
@@ -295,12 +405,67 @@ fn rocket() -> _ {
         f
     };
 
+    let waveform_services = services.clone();
+    let waveform_db_url = Config::get().database.url.clone();
+    let cover_services = services.clone();
+    let cover_db_url = waveform_db_url.clone();
+    let loudness_services = services.clone();
+    let loudness_db_url = waveform_db_url.clone();
+
+    {
+        let db_url = waveform_db_url.clone();
+        let services_for_warm = services.clone();
+        std::thread::spawn(move || {
+            let conn = &mut database::init_connection(&db_url);
+            match services_for_warm.track_service.get_all_finalized(conn) {
+                Ok(tracks) => {
+                    for track in &tracks {
+                        let _ = soundome_server::utils::quality_cache::probe(track);
+                    }
+                    tracing::info!("Quality cache warmed for {} track(s)", tracks.len());
+                }
+                Err(e) => tracing::warn!("Failed to warm quality cache: {e}"),
+            }
+        });
+    }
+
     rocket::custom(figment)
         .attach(Cors)
+        .attach(CacheControl)
         .attach(Db::fairing())
         .manage(services)
         .manage(cancellation_registry)
         .manage(task_executor)
+        .attach(rocket::fairing::AdHoc::on_liftoff(
+            "waveform-backfill",
+            move |_rocket| {
+                Box::pin(async move {
+                    rocket::tokio::task::spawn_blocking(move || {
+                        backfill_waveforms(&waveform_services, &waveform_db_url);
+                    });
+                })
+            },
+        ))
+        .attach(rocket::fairing::AdHoc::on_liftoff(
+            "cover-backfill",
+            move |_rocket| {
+                Box::pin(async move {
+                    rocket::tokio::task::spawn_blocking(move || {
+                        backfill_covers(&cover_services, &cover_db_url);
+                    });
+                })
+            },
+        ))
+        .attach(rocket::fairing::AdHoc::on_liftoff(
+            "loudness-backfill",
+            move |_rocket| {
+                Box::pin(async move {
+                    rocket::tokio::task::spawn_blocking(move || {
+                        backfill_loudness(&loudness_services, &loudness_db_url);
+                    });
+                })
+            },
+        ))
         .register("/", catchers![errors::default])
         .mount(
             "/api",
@@ -351,6 +516,8 @@ fn rocket() -> _ {
                 routes::tracks::get,
                 routes::tracks::update,
                 routes::tracks::delete,
+                routes::tracks::set_rating,
+                routes::tracks::ai_clean,
                 routes::tracks::download_file,
                 routes::tracks::get_references,
                 routes::tracks::add_reference,
@@ -386,10 +553,32 @@ fn rocket() -> _ {
                 routes::library::ingest,
                 routes::library::list_ingest_files,
                 routes::library::ingest_all,
+                routes::library::upload,
+                routes::library::ingest_session,
+                routes::library::embed_artwork,
+                routes::library::backfill_fingerprints,
+                routes::library::missing_files,
+                routes::library::resync_track,
                 routes::storage::storage_stats,
+                routes::soundcloud::get_status,
+                routes::soundcloud::connect,
+                routes::soundcloud::disconnect,
+                routes::soundcloud::stream_url,
+                routes::spotify::list_likes,
+                routes::spotify_audio::get_status,
+                routes::spotify_audio::login,
+                routes::spotify_audio::callback,
+                routes::spotify_audio::disconnect,
+                routes::lastfm::get_status,
+                routes::lastfm::set_credentials,
+                routes::lastfm::login,
+                routes::lastfm::callback,
+                routes::lastfm::disconnect,
+                routes::lastfm::now_playing,
+                routes::lastfm::scrobble,
+                routes::audio::stream,
             ],
         )
-        // .mount("/api", routes![routes::audio::stream,])
         .mount(
             "/api",
             routes![
@@ -398,6 +587,10 @@ fn rocket() -> _ {
                 routes::images::upload_track_image,
                 routes::images::batch_fetch_artist_icons,
                 routes::images::batch_fetch_album_covers,
+                routes::tracks::waveform,
+                routes::tracks::cover,
+                routes::tracks::loudness,
+                routes::library::dedupe,
             ],
         )
         .mount("/", routes![routes::misc::health, routes::metrics::metrics])

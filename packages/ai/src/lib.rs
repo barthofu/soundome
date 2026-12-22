@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use backends::{ollama::OllamaAI, openrouter::OpenRouterAI};
 use config::Config;
 use serde::{Deserialize, Serialize};
-use shared::{errors::Error, types::SoundomeResult};
+use shared::{errors::Error, models::SimplifiedTrack, types::SoundomeResult};
 
 #[async_trait]
 pub trait AIBackend {
@@ -166,4 +166,12 @@ impl AIClient {
 
         Ok(AIBackendInstance::Fallback(backends))
     }
+}
+
+/// Clean and standardize one track's title and artist names via the configured
+/// AI backend, returning the result as a suggestion for review (nothing is persisted).
+pub async fn clean_track_metadata(track: SimplifiedTrack) -> SoundomeResult<SimplifiedTrack> {
+    let client = AIClient::new()?;
+    let prompt = prompts::clean_track_title_and_artist_name(true)?;
+    client.generate_with_data(&prompt, track).await
 }

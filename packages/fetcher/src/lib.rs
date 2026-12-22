@@ -4,7 +4,6 @@ pub mod youtube;
 pub mod youtube_music;
 
 use async_trait::async_trait;
-use config::Config;
 use shared::errors::Error;
 use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, Track};
 use shared::types::SoundomeResult;
@@ -113,14 +112,9 @@ pub struct Fetcher {
 impl Fetcher {
     pub async fn new() -> Self {
         Self {
-            spotify: Config::get().providers.spotify.as_ref().and_then(|cfg| {
-                Spotify::new(&cfg.client_id, &cfg.client_secret)
-                    .map_err(|e| {
-                        tracing::error!("Failed to initialize Spotify source: {:?}", e);
-                        e
-                    })
-                    .ok()
-            }),
+            spotify: spotify::session::stored_session()
+                .is_some()
+                .then(Spotify::new),
             youtube: Youtube::new()
                 .map_err(|e| {
                     tracing::error!("Failed to initialize YouTube source: {:?}", e);
@@ -186,6 +180,17 @@ impl Source for Fetcher {
     }
 
     async fn get_playlist_from_url(&self, url: &str) -> SoundomeResult<Playlist> {
+        if Spotify::is_liked_url(url) {
+            return Ok(Playlist {
+                id: None,
+                name: "Spotify Liked Songs".to_string(),
+                source: Platform::Spotify,
+                owner: None,
+                source_url: Some(Spotify::LIKED_URL.to_string()),
+                cover: None,
+            });
+        }
+
         match url {
             _ if Spotify::is_valid_playlist_url(url) => match &self.spotify {
                 Some(spotify) => spotify.get_playlist_from_url(url).await,
@@ -213,6 +218,21 @@ impl Source for Fetcher {
     }
 
     async fn get_playlist_tracks_from_url(&self, url: &str) -> SoundomeResult<Vec<PlaylistTrack>> {
+        if Spotify::is_liked_url(url) {
+            let saved = spotify::session::saved_tracks().await?;
+            return Ok(saved
+                .into_iter()
+                .enumerate()
+                .map(|(i, saved)| PlaylistTrack {
+                    id: None,
+                    track: saved.to_track(),
+                    added_at: None,
+                    position: Some(i as u32),
+                    original_available: Some(false),
+                })
+                .collect());
+        }
+
         match url {
             _ if Spotify::is_valid_playlist_url(url) => match &self.spotify {
                 Some(spotify) => spotify.get_playlist_tracks_from_url(url).await,

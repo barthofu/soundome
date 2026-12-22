@@ -154,7 +154,7 @@ impl Provider for YoutubeMusic {
         file_name: &str,
         base_library_dir: PathBuf,
     ) -> SoundomeResult<PathBuf> {
-        download_with_ytdlp(url, file_name, base_library_dir).await
+        download_with_ytdlp(url, file_name, base_library_dir, true).await
     }
 
     fn is_valid_url(url: &str) -> bool {

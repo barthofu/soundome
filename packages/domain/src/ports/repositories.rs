@@ -135,6 +135,33 @@ pub trait TrackRepository: Send + Sync {
     fn get_by_url(&self, conn: &mut SqliteConnection, url: &str) -> SoundomeResult<Track>;
     fn count(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
     fn count_pending_validations(&self, conn: &mut SqliteConnection) -> SoundomeResult<i64>;
+    /// Set (or clear, with `None`) the user's like/dislike rating for a track.
+    fn set_rating(
+        &self,
+        conn: &mut SqliteConnection,
+        id: i32,
+        rating: Option<shared::models::Rating>,
+    ) -> SoundomeResult<()>;
+    /// All non-null ratings as `(track_id, rating)` pairs.
+    fn get_ratings(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<Vec<(i32, shared::models::Rating)>>;
+    /// Fetch stored acoustic-fingerprint references as `(track_id, encoded_fingerprint)`
+    /// for tracks whose duration is within `[min_secs, max_secs]` or unknown.
+    fn fingerprint_candidates(
+        &self,
+        conn: &mut SqliteConnection,
+        min_secs: i32,
+        max_secs: i32,
+    ) -> SoundomeResult<Vec<(i32, String)>>;
+    /// Count tracks whose `file_path` equals `file_path`, optionally excluding one id.
+    fn count_by_file_path(
+        &self,
+        conn: &mut SqliteConnection,
+        file_path: &str,
+        exclude_id: Option<i32>,
+    ) -> SoundomeResult<i64>;
     fn create_references(
         &self,
         conn: &mut SqliteConnection,

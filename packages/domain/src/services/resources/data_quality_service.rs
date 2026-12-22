@@ -732,6 +732,13 @@ fn push_audit_jobs(
         {
             continue;
         }
+        if reference
+            .external_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("soundome:chromaprint:"))
+        {
+            continue;
+        }
         if reference.id.is_none() {
             continue;
         }
