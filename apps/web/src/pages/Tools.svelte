@@ -3,9 +3,11 @@
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
   import { runNavigation } from '../lib/navigation-motion';
-  import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule, getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
+  import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule,
+    getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
+    getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
     getSpotifyAudioStatus, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, downloadUrl, embedArtwork, backfillFingerprints } from '../lib/api';
-  import type { StorageStatsDto, SyncScheduleDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
+  import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
   import { getLastfmStatus, setLastfmCredentials, lastfmLogin, lastfmComplete, disconnectLastfm, type LastfmStatusDto } from '../lib/api';
   import { isScrobbleEnabled, setScrobbleEnabled, refreshStatus as refreshScrobbler } from '../lib/scrobbler';
 
@@ -49,7 +51,64 @@
     return `${size.toFixed(1)} ${units[unitIdx]}`;
   }
 
-  // ── Sync ─────────────────────────────────────────────────────────────────────
+  // ── Sync: global cron settings ───────────────────────────────────────────────
+  let settings: SyncSettingsDto | null = $state(null);
+  let settingsLoading = $state(true);
+  let settingsError: string | null = $state(null);
+  let cronDraft = $state('0 0 3 * * *');
+  let enabledDraft = $state(true);
+  let savingSettings = $state(false);
+  let runningAll = $state(false);
+  let runAllMsg: string | null = $state(null);
+
+  async function loadSettings() {
+    settingsLoading = true;
+    settingsError = null;
+    try {
+      settings = await getSyncSettings();
+      cronDraft = settings.cron_expression;
+      enabledDraft = settings.enabled;
+    } catch (e: unknown) {
+      settingsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      settingsLoading = false;
+    }
+  }
+
+  async function handleSaveSettings(e: SubmitEvent) {
+    e.preventDefault();
+    if (!cronDraft.trim()) return;
+    savingSettings = true;
+    settingsError = null;
+    try {
+      settings = await updateSyncSettings({
+        cron_expression: cronDraft.trim(),
+        enabled: enabledDraft,
+      });
+    } catch (e: unknown) {
+      settingsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      savingSettings = false;
+    }
+  }
+
+  async function handleRunAll() {
+    runningAll = true;
+    runAllMsg = null;
+    settingsError = null;
+    try {
+      const res = await triggerAllSyncSchedules();
+      runAllMsg = `Started ${res.task_ids.length} sync task(s)`;
+      await loadSync();
+    } catch (e: unknown) {
+      settingsError = e instanceof Error ? e.message : String(e);
+    } finally {
+      runningAll = false;
+      setTimeout(() => (runAllMsg = null), 5000);
+    }
+  }
+
+  // ── Sync: subscriptions ──────────────────────────────────────────────────────
   let schedules: SyncScheduleDto[] = $state([]);
   let syncLoading = $state(true);
   let syncError: string | null = $state(null);
@@ -57,9 +116,6 @@
   // Create form
   let newUrl = $state('');
   let newLabel = $state('');
-  let newScheduleType = $state<'interval' | 'cron'>('interval');
-  let newIntervalHours = $state(1);
-  let newCronExpression = $state('0 12 * * *');
   let creating = $state(false);
   let createError: string | null = $state(null);
 
@@ -84,21 +140,12 @@
     creating = true;
     createError = null;
     try {
-      const body: any = {
+      await createSyncSchedule({
         url: newUrl.trim(),
         label: newLabel.trim() || null,
-      };
-      if (newScheduleType === 'interval') {
-        body.interval_hours = newIntervalHours;
-      } else {
-        body.cron_expression = newCronExpression;
-      }
-      await createSyncSchedule(body);
+      });
       newUrl = '';
       newLabel = '';
-      newIntervalHours = 1;
-      newCronExpression = '0 12 * * *';
-      newScheduleType = 'interval';
       await loadSync();
     } catch (e: unknown) {
       createError = e instanceof Error ? e.message : String(e);
@@ -117,7 +164,7 @@
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Delete this sync schedule?')) return;
+    if (!confirm('Remove this subscription from scheduled sync?')) return;
     try {
       await deleteSyncSchedule(id);
       schedules = schedules.filter((s) => s.id !== id);
@@ -141,17 +188,6 @@
     }
   }
 
-  function formatSchedule(schedule: SyncScheduleDto): string {
-    if (schedule.interval_hours !== null && schedule.interval_hours !== undefined) {
-      const h = schedule.interval_hours;
-      if (h < 1) return `every ${Math.round(h * 60)}m`;
-      if (h === 1) return 'every hour';
-      if (h === Math.floor(h)) return `every ${Math.floor(h)}h`;
-      return `every ${h}h`;
-    }
-    return `cron: ${schedule.cron_expression || '?'}`;
-  }
-
   function formatDate(dt: string | null): string {
     if (!dt) return '—';
     const d = new Date(dt.replace(' ', 'T'));
@@ -160,6 +196,7 @@
 
   onMount(async () => {
     loadStorage();
+    loadSettings();
     loadSync();
     loadSoundcloud();
     loadSpotifyAudio();
@@ -607,18 +644,73 @@
   <!-- ── Sync tab ────────────────────────────────────────────────────────────── -->
   {#if activeTab === 'sync'}
     <section class="tab-content narrow">
-      <div class="section-head">
-        <h2>Add a schedule</h2>
-      </div>
-      <p class="lede">Define playlists to synchronize automatically using intervals or cron expressions.</p>
+      <p class="lede">
+        Everything below is synchronized in a single pass on the global schedule configured here.
+        Subscribe artists and playlists from their own pages for the quickest path — or add a link manually below.
+      </p>
 
+      <div class="section-head">
+        <h2>Global schedule</h2>
+        {#if settings}
+          <div class="section-actions">
+            <button class="btn-ghost btn-sm" disabled={runningAll} onclick={handleRunAll}>
+              {#if runningAll}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Running…{:else}<i class="pxi pxi-play" aria-hidden="true"></i>Run now{/if}
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      {#if settingsError}
+        <div class="callout callout-error" role="alert">
+          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+          <div class="callout-body"><span>{settingsError}</span></div>
+        </div>
+      {/if}
+      {#if runAllMsg}
+        <div class="callout callout-info" role="status">
+          <i class="pxi pxi-refresh" aria-hidden="true"></i>
+          <div class="callout-body"><span>{runAllMsg}</span></div>
+        </div>
+      {/if}
+
+      {#if settingsLoading}
+        <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
+      {:else if settings}
+        <form class="create-panel" onsubmit={handleSaveSettings}>
+          <div class="create-row">
+            <input
+              class="input mono"
+              type="text"
+              placeholder="Cron expression (6 fields incl. seconds, e.g. '0 0 3 * * *' for daily at 3am)"
+              bind:value={cronDraft}
+              disabled={savingSettings}
+              required
+            />
+            <label class="enabled-toggle">
+              <input type="checkbox" bind:checked={enabledDraft} disabled={savingSettings} />
+              Enabled
+            </label>
+            <button type="submit" class="btn-accent" disabled={savingSettings || !cronDraft.trim()}>
+              {#if savingSettings}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save{/if}
+            </button>
+          </div>
+          <dl class="schedule-data">
+            <div><dt>Last run</dt><dd class="mono">{formatDate(settings.last_run)}</dd></div>
+            <div><dt>Next run</dt><dd class="mono">{formatDate(settings.next_run)}</dd></div>
+          </dl>
+        </form>
+      {/if}
+
+      <div class="section-head">
+        <h2>Add a link manually</h2>
+      </div>
       <form class="create-panel" onsubmit={handleCreate}>
         <div class="field">
           <i class="pxi pxi-download field-icon" aria-hidden="true"></i>
           <input
             class="field-input"
             type="url"
-            placeholder="Playlist URL (Spotify, SoundCloud, YouTube…)"
+            placeholder="Artist or playlist URL (Spotify, SoundCloud, YouTube…)"
             bind:value={newUrl}
             disabled={creating}
             required
@@ -632,42 +724,10 @@
             bind:value={newLabel}
             disabled={creating}
           />
-          <div class="seg">
-            <button
-              type="button"
-              class="seg-btn"
-              class:active={newScheduleType === 'interval'}
-              disabled={creating}
-              onclick={() => (newScheduleType = 'interval')}
-            >Interval</button>
-            <button
-              type="button"
-              class="seg-btn"
-              class:active={newScheduleType === 'cron'}
-              disabled={creating}
-              onclick={() => (newScheduleType = 'cron')}
-            >Cron</button>
-          </div>
+          <button type="submit" class="btn-accent" disabled={creating || !newUrl.trim()}>
+            {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}<i class="pxi pxi-calendar" aria-hidden="true"></i>Add{/if}
+          </button>
         </div>
-
-        {#if newScheduleType === 'interval'}
-          <div class="create-row">
-            <div class="interval-group">
-              <input class="mono" type="number" min="0.25" step="0.25" bind:value={newIntervalHours} disabled={creating} />
-              <span class="unit">hours</span>
-            </div>
-            <button type="submit" class="btn-accent" disabled={creating || !newUrl.trim()}>
-              {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}<i class="pxi pxi-calendar" aria-hidden="true"></i>Add{/if}
-            </button>
-          </div>
-        {:else}
-          <div class="create-row">
-            <input class="input" type="text" placeholder="Cron expression (e.g. '0 12 * * *' for daily at noon)" bind:value={newCronExpression} disabled={creating} />
-            <button type="submit" class="btn-accent" disabled={creating || !newUrl.trim()}>
-              {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}<i class="pxi pxi-calendar" aria-hidden="true"></i>Add{/if}
-            </button>
-          </div>
-        {/if}
 
         {#if createError}
           <p class="field-error">{createError}</p>
@@ -688,7 +748,7 @@
       {/if}
 
       <div class="section-head">
-        <h2>Schedules{#if !syncLoading}<span class="h-count mono">{schedules.length}</span>{/if}</h2>
+        <h2>Subscriptions{#if !syncLoading}<span class="h-count mono">{schedules.length}</span>{/if}</h2>
       </div>
 
       {#if syncLoading}
@@ -703,8 +763,8 @@
       {:else if schedules.length === 0}
         <div class="empty">
           <i class="pxi pxi-calendar" aria-hidden="true"></i>
-          <p class="empty-title">No schedules yet</p>
-          <p class="empty-hint">Add a playlist above to sync it automatically.</p>
+          <p class="empty-title">No subscriptions yet</p>
+          <p class="empty-hint">Subscribe an artist or playlist from its page, or add a link above.</p>
         </div>
       {:else}
         <ul class="schedule-list">
@@ -712,7 +772,10 @@
             <li class="schedule-row" class:paused={!schedule.enabled}>
               <div class="schedule-top">
                 <div class="schedule-info">
-                  <span class="schedule-label">{schedule.label ?? schedule.url ?? schedule.playlist_url}</span>
+                  <span class="schedule-label">
+                    <span class="tag">{schedule.entity_type}</span>
+                    {schedule.label ?? schedule.url ?? schedule.playlist_url}
+                  </span>
                   {#if schedule.label}
                     <span class="schedule-url mono">{schedule.url ?? schedule.playlist_url}</span>
                   {/if}
@@ -722,8 +785,6 @@
                 </span>
               </div>
               <dl class="schedule-data">
-                <div><dt>Interval</dt><dd class="mono">{formatSchedule(schedule)}</dd></div>
-                <div><dt>Next run</dt><dd class="mono">{formatDate(schedule.next_run ?? null)}</dd></div>
                 <div><dt>Last run</dt><dd class="mono">{formatDate(schedule.last_run)}</dd></div>
               </dl>
               <div class="schedule-actions">
@@ -738,7 +799,7 @@
                   {/if}
                 </button>
                 <button class="btn-danger btn-sm" onclick={() => handleDelete(schedule.id)}>
-                  <i class="pxi pxi-trash" aria-hidden="true"></i>Delete
+                  <i class="pxi pxi-trash" aria-hidden="true"></i>Remove
                 </button>
               </div>
             </li>
@@ -1412,5 +1473,14 @@
     .bar-track, .sk-bar { grid-area: bar; }
     .artist-meta, .sk-meta { grid-area: meta; }
     .sk-name { grid-area: name; }
+  }
+  .enabled-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text);
+    white-space: nowrap;
+    cursor: pointer;
   }
 </style>

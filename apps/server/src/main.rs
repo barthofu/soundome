@@ -546,6 +546,7 @@ fn rocket() -> _ {
                 routes::artists::delete_reference,
                 routes::images::fetch_artist_icon,
                 routes::playlists::get_all,
+                routes::playlists::get_filters,
                 routes::playlists::get_tracks,
                 routes::playlists::export,
                 routes::playlists::delete,

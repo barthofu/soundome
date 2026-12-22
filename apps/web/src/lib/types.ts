@@ -216,6 +216,12 @@ export interface LibraryPlaylistDto {
   cover: string | null;
 }
 
+export interface PlaylistFiltersDto {
+  sources: string[];
+  owners: string[];
+  has_unknown_owner: boolean;
+}
+
 export interface PlaylistTrackDto {
   id: number;
   title: string;
@@ -224,6 +230,8 @@ export interface PlaylistTrackDto {
   duration: number | null;
   cover: string | null;
   genre: string | null;
+  file_path: string | null;
+  needs_validation: boolean;
 }
 
 // ── Data Quality ─────────────────────────────────────────────────────────────

@@ -51,6 +51,14 @@ pub struct PlaylistTrackDto {
     pub cover: Option<String>,
     pub genre: Option<String>,
     pub file_path: Option<String>,
+    pub needs_validation: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlaylistFiltersDto {
+    pub sources: Vec<String>,
+    pub owners: Vec<String>,
+    pub has_unknown_owner: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -64,11 +72,13 @@ pub struct ExportResult {
 
 /// List all playlists in the library.
 #[openapi]
-#[get("/playlists?<page>&<page_size>&<q>")]
+#[get("/playlists?<page>&<page_size>&<q>&<source>&<owner>")]
 pub async fn get_all(
     page: Option<i64>,
     page_size: Option<i64>,
     q: Option<String>,
+    source: Option<String>,
+    owner: Option<String>,
     db: Db,
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<PageDto<PlaylistDto>>, crate::utils::error::Error> {
@@ -80,6 +90,8 @@ pub async fn get_all(
         offset: resolve_offset(page, page_size),
         limit: page_size,
         search: normalize_search(&q),
+        source: normalize_search(&source),
+        owner: normalize_search(&owner),
     };
 
     db.run(move |conn| services.playlist_service.get_page(conn, query))
@@ -112,6 +124,39 @@ pub async fn get_all(
                 message: err.to_string(),
             })
         })
+}
+
+/// Distinct sources and owners available for filtering playlists.
+#[openapi]
+#[get("/playlists/filters?<source>")]
+pub async fn get_filters(
+    source: Option<String>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<PlaylistFiltersDto>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+    let source = normalize_search(&source);
+
+    db.run(move |conn| {
+        services
+            .playlist_service
+            .get_filter_options(conn, source.as_deref())
+    })
+    .await
+    .map(|opts| {
+        Json(PlaylistFiltersDto {
+            sources: opts.sources,
+            owners: opts.owners,
+            has_unknown_owner: opts.has_unknown_owner,
+        })
+    })
+    .map_err(|err: shared::errors::Error| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
+        })
+    })
 }
 
 /// Get all tracks for a playlist.
@@ -150,6 +195,7 @@ pub async fn get_tracks(
                             cover: t.cover,
                             genre: t.genre,
                             file_path: t.file_path.and_then(|p| p.to_str().map(|s| s.to_string())),
+                            needs_validation: t.needs_validation,
                         })
                     })
                     .collect(),

@@ -10,6 +10,7 @@ import type {
   LibraryArtistDto,
   UpdateArtistBody,
   LibraryPlaylistDto,
+  PlaylistFiltersDto,
   PlaylistTrackDto,
   ReferenceDto,
   AddReferenceBody,
@@ -566,15 +567,34 @@ export async function batchFetchAlbumCovers(): Promise<BatchThumbnailResult> {
 // ================================================================================================
 
 export async function getPlaylistsPage(
-  params: { page?: number; pageSize?: number; q?: string; signal?: AbortSignal } = {},
+  params: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    source?: string;
+    owner?: string;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<PageResult<LibraryPlaylistDto>> {
   const qs = buildQuery({
     page: params.page,
     page_size: params.pageSize,
     q: params.q,
+    source: params.source,
+    owner: params.owner,
   });
   const res = await fetch(`${BASE}/playlists${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch playlists: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getPlaylistFilters(
+  source?: string,
+  signal?: AbortSignal,
+): Promise<PlaylistFiltersDto> {
+  const qs = buildQuery({ source });
+  const res = await fetch(`${BASE}/playlists/filters${qs}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch playlist filters: ${res.statusText}`);
   return res.json();
 }
 

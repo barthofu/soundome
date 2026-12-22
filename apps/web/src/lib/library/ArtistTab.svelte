@@ -2,6 +2,7 @@
   import { lib } from './store.svelte';
   import TrackTable from './TrackTable.svelte';
   import SortDropdown from './SortDropdown.svelte';
+  import ArtistSyncSources from './ArtistSyncSources.svelte';
   import VirtualCardGrid from './VirtualCardGrid.svelte';
   import CardActions from './CardActions.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
@@ -92,6 +93,11 @@
         <button class="btn-edit" onclick={() => lib.startEditArtist(artist)}><i class="pxi pxi-pencil" aria-hidden="true"></i>Edit</button>
         <button class="btn-delete" onclick={() => lib.handleDeleteArtist(artist.id)}><i class="pxi pxi-trash" aria-hidden="true"></i>Delete</button>
       </div>
+      <ArtistSyncSources
+        artistId={artist.id}
+        artistName={artist.name}
+        references={artist.references}
+      />
     </div>
   </header>
 

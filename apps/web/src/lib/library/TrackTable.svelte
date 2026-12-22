@@ -37,6 +37,7 @@
     <div
       class="trow"
       class:needs-validation={t.needs_validation}
+      class:unavailable={t.needs_validation || !t.file_path}
       class:playing={player?.isCurrent(t.id)}
       class:playable={!!(player && t.file_path)}
       onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
@@ -118,6 +119,15 @@
   }
   .trow.playable { cursor: pointer; }
   .trow:hover { background: var(--surface); }
+  .trow.unavailable .trow-idx,
+  .trow.unavailable .trow-art,
+  .trow.unavailable .trow-main,
+  .trow.unavailable .trow-fmt,
+  .trow.unavailable .trow-dur {
+    opacity: 0.45;
+  }
+  .trow.unavailable .trow-art { filter: grayscale(0.85); }
+  .trow.unavailable .trow-title-text { color: var(--muted); }
 
   .trow-idx {
     flex: 0 0 auto;

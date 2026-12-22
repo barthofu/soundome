@@ -87,6 +87,7 @@
         <div class="card"
           role="group" aria-label={t.title}
           class:warn-border={t.needs_validation}
+          class:unavailable={t.needs_validation || !t.file_path}
           class:playing={player?.isCurrent(t.id)}
           onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
           onmouseleave={() => (lib.hoveredItem = null)}>
@@ -207,6 +208,11 @@
   /* The playing card: cyan marks what is happening now. */
   .card.playing .cover-wrap::after { box-shadow: inset 0 0 0 2px var(--live); }
   .card.playing .card-title { color: var(--live); }
+  .card.unavailable .cover-wrap,
+  .card.unavailable .card-body {
+    opacity: 0.45;
+    filter: grayscale(0.85);
+  }
   .live-glyph { font-size: 16px; margin-right: 6px; vertical-align: -3px; }
 
   .card-foot {
