@@ -6,6 +6,7 @@
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
   import { runNavigation } from '../navigation-motion';
+  import { infiniteScroll } from '../utils/infiniteScroll';
   import type { LibraryAlbumDto, LibraryTrackDto } from '../types';
 
   const albumSortOptions = [
@@ -31,7 +32,7 @@
 
   function albumMeta(a: LibraryAlbumDto): string {
     const parts: (string | null | undefined)[] = [a.album_type, a.date?.slice(0, 4)];
-    if (!lib.tracksLoading) {
+    if (!lib.drillAlbumLoading) {
       parts.push(`${lib.albumTracks.length} track${lib.albumTracks.length !== 1 ? 's' : ''}`);
       parts.push(totalDuration(lib.albumTracks));
     }
@@ -58,13 +59,13 @@
   </header>
   <h3 class="section-title">
     Tracks
-    {#if lib.tracksLoading}<i class="pxi pxi-loader pxi-spin section-count" aria-label="Loading tracks"></i>{:else}<span class="section-count">{lib.albumTracks.length}</span>{/if}
+    {#if lib.drillAlbumLoading}<i class="pxi pxi-loader pxi-spin section-count" aria-label="Loading tracks"></i>{:else}<span class="section-count">{lib.albumTracks.length}</span>{/if}
   </h3>
   <TrackTable tracks={lib.albumTracks} showAlbumCol={false} />
-  {#if !lib.tracksLoading && lib.albumTracks.length === 0}<p class="status">No tracks in this album.</p>{/if}
+  {#if !lib.drillAlbumLoading && lib.albumTracks.length === 0}<p class="status">No tracks in this album.</p>{/if}
 
 <!-- ── LOADING / ERROR ────────────────────────────────────────────────────── -->
-{:else if (lib.drillAlbumId != null && !lib.albumsLoaded) || lib.albumsLoading}
+{:else if (lib.drillAlbumId != null && lib.drillAlbumLoading) || lib.albumsLoading}
   <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
 {:else if lib.albumsError}
   <div class="callout callout-error" role="alert">
@@ -112,7 +113,7 @@
           </button>
         </div>
       </div>
-      <span class="count">{lib.filteredAlbums.length} album{lib.filteredAlbums.length !== 1 ? 's' : ''}</span>
+      <span class="count">{lib.albumsTotal} album{lib.albumsTotal !== 1 ? 's' : ''}</span>
     {/snippet}
   </LibraryOptions>
 
@@ -162,6 +163,13 @@
     </div>
   {:else}
     <AlbumGrid />
+  {/if}
+  {#if lib.albumsHasMore}
+    <div class="status" use:infiniteScroll={() => lib.loadMoreAlbums()}>
+      {#if lib.albumsLoadingMore}
+        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading more…
+      {/if}
+    </div>
   {/if}
   {#if lib.filteredAlbums.length === 0}
     <div class="empty">

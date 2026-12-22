@@ -1,38 +1,74 @@
 <script lang="ts">
   import { onMount, getContext, setContext } from 'svelte';
   import { lib, LIBRARY_PLAYER, createLibraryPlayer } from '../lib/library/store.svelte';
+  import { entityCache } from '../lib/library/entityCache.svelte';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
+  import { getTracksPage } from '../lib/api';
   import TrackTable from '../lib/library/TrackTable.svelte';
+  import type { LibraryTrackDto } from '../lib/types';
 
   let q = $state('');
+  let resultIds: number[] = $state([]);
+  let total = $state(0);
+  let searching = $state(false);
+  let abort: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
-  let results = $derived.by(() => {
-    const query = q.trim().toLowerCase();
-    if (!query) return [];
-    return lib.tracks
-      .filter(
-        (t) =>
-          t.title.toLowerCase().includes(query) ||
-          t.artists.some((a) => a.name.toLowerCase().includes(query)) ||
-          (t.album?.title ?? '').toLowerCase().includes(query),
-      )
-      .slice(0, 200);
-  });
+  let results = $derived(
+    resultIds
+      .map((id) => entityCache.getTrack(id))
+      .filter((t): t is LibraryTrackDto => t !== undefined),
+  );
+
+  async function runSearch(query: string) {
+    abort?.abort();
+    const trimmed = query.trim();
+    if (!trimmed) {
+      resultIds = [];
+      total = 0;
+      searching = false;
+      return;
+    }
+    abort = new AbortController();
+    const signal = abort.signal;
+    searching = true;
+    try {
+      const res = await getTracksPage({ page: 1, pageSize: 100, q: trimmed, filter: 'ok', signal });
+      if (signal.aborted) return;
+      entityCache.upsertTracks(res.items);
+      resultIds = res.items.map((t) => t.id);
+      total = res.total;
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+    } finally {
+      if (!signal.aborted) searching = false;
+    }
+  }
+
+  function onQueryInput(v: string) {
+    q = v;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { void runSearch(v); }, 200);
+  }
 
   // Share the app-wide player via the same bridge the Library uses.
   const player = getContext<GlobalPlayer>(GLOBAL_PLAYER);
   setContext(LIBRARY_PLAYER, createLibraryPlayer(player, () => results));
 
   onMount(() => {
-    if (lib.tracks.length === 0) lib.loadTracks();
+    void lib.loadCounts();
+    return () => {
+      abort?.abort();
+      if (timer) clearTimeout(timer);
+    };
   });
 </script>
 
 <div class="search-page">
   <header class="page-head">
     <h1>Search</h1>
-    {#if lib.tracks.length > 0}
-      <p class="page-meta">{lib.tracks.length} tracks in library</p>
+    {#if lib.counts.tracks_finalized > 0}
+      <p class="page-meta">{lib.counts.tracks_finalized} tracks in library</p>
     {/if}
   </header>
 
@@ -45,10 +81,11 @@
       aria-label="Search your library"
       autocomplete="off"
       spellcheck="false"
-      bind:value={q}
+      value={q}
+      oninput={(e) => onQueryInput(e.currentTarget.value)}
     />
     {#if q}
-      <button type="button" class="clear" onclick={() => (q = '')} aria-label="Clear search">
+      <button type="button" class="clear" onclick={() => onQueryInput('')} aria-label="Clear search">
         <i class="pxi pxi-close" aria-hidden="true"></i>
       </button>
     {/if}
@@ -59,6 +96,11 @@
       <i class="pxi pxi-search" aria-hidden="true"></i>
       <p class="empty-hint">Search across your tracks, artists, and albums.</p>
     </div>
+  {:else if searching && results.length === 0}
+    <div class="empty">
+      <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>
+      <p class="empty-hint">Searching…</p>
+    </div>
   {:else if results.length === 0}
     <div class="empty">
       <i class="pxi pxi-search" aria-hidden="true"></i>
@@ -66,7 +108,7 @@
     </div>
   {:else}
     <section class="group" aria-labelledby="search-tracks">
-      <h2 class="group-title" id="search-tracks">Tracks <span class="group-count">{results.length}</span></h2>
+      <h2 class="group-title" id="search-tracks">Tracks <span class="group-count">{total}</span></h2>
       <TrackTable tracks={results} showAlbumCol={true} />
     </section>
   {/if}

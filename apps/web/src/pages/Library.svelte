@@ -25,9 +25,9 @@
 
   setContext<LibraryPlayer>(LIBRARY_PLAYER, createLibraryPlayer(player, () => lib.filteredTracks));
 
-  // Refresh all collections when arriving on this page.
+  // Ensure the active tab and lightweight counts are loaded (SWR: never wipes cached data).
   $effect(() => {
-    lib.loadAll();
+    lib.ensureTabLoaded();
   });
 
   // Browser back / forward
@@ -83,10 +83,10 @@
 
   function headerSub(): string {
     const synced = lib.lastRefreshed ? ` · synced ${formatSynced(lib.lastRefreshed)}` : '';
-    if (lib.tab === 'tracks') return `${lib.tracks.length} tracks · ${lib.needsReviewCount} need validation${synced}`;
-    if (lib.tab === 'artists') return `${lib.artists.length} artists${synced}`;
-    if (lib.tab === 'albums') return `${lib.albums.length} albums${synced}`;
-    return `${lib.playlists.length} playlists${synced}`;
+    if (lib.tab === 'tracks') return `${lib.counts.tracks_finalized} tracks · ${lib.needsReviewCount} need validation${synced}`;
+    if (lib.tab === 'artists') return `${lib.counts.artists} artists${synced}`;
+    if (lib.tab === 'albums') return `${lib.counts.albums} albums${synced}`;
+    return `${lib.counts.playlists} playlists${synced}`;
   }
 </script>
 
@@ -98,7 +98,7 @@
       <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
       <p class="header-sub">{headerSub()}</p>
       <p class="mobile-count">
-        {lib.tab === 'tracks' ? lib.filteredTracks.length : lib.tab === 'artists' ? lib.filteredArtists.length : lib.tab === 'albums' ? lib.filteredAlbums.length : lib.filteredPlaylists.length}
+        {lib.tab === 'tracks' ? lib.tracksTotal : lib.tab === 'artists' ? lib.artistsTotal : lib.tab === 'albums' ? lib.albumsTotal : lib.playlistsTotal}
         {lib.tab}{lib.tab === 'tracks' && lib.trackFilter === 'review' ? ' to review' : ''}
       </p>
     </div>

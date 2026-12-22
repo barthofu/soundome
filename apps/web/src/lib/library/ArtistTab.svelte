@@ -7,6 +7,7 @@
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
   import { runNavigation } from '../navigation-motion';
+  import { infiniteScroll } from '../utils/infiniteScroll';
   import type { LibraryAlbumDto, LibraryTrackDto } from '../types';
 
   function clearHoveredArtist() {
@@ -39,14 +40,16 @@
 
   function albumMeta(a: LibraryAlbumDto): string {
     const parts: (string | null | undefined)[] = [a.album_type, a.date?.slice(0, 4)];
-    if (!lib.tracksLoading) parts.push(plural(lib.albumTracks.length, 'track'), totalDuration(lib.albumTracks));
+    if (!lib.drillAlbumLoading) parts.push(plural(lib.albumTracks.length, 'track'), totalDuration(lib.albumTracks));
     return parts.filter(Boolean).join(' · ');
   }
 
   function artistMeta(): string {
     const parts: (string | null)[] = ['artist'];
-    if (!lib.albumsLoading) parts.push(plural(lib.artistAlbums.length, 'album'));
-    if (!lib.tracksLoading) parts.push(plural(lib.artistTracks.length, 'track'), totalDuration(lib.artistTracks));
+    if (!lib.drillArtistLoading) {
+      parts.push(plural(lib.artistAlbums.length, 'album'));
+      parts.push(plural(lib.artistTracks.length, 'track'), totalDuration(lib.artistTracks));
+    }
     return parts.filter(Boolean).join(' · ');
   }
 </script>
@@ -70,10 +73,10 @@
   </header>
   <h3 class="section-title">
     Tracks
-    {#if lib.tracksLoading}<i class="pxi pxi-loader pxi-spin section-count" aria-label="Loading tracks"></i>{:else}<span class="section-count">{lib.albumTracks.length}</span>{/if}
+    {#if lib.drillAlbumLoading}<i class="pxi pxi-loader pxi-spin section-count" aria-label="Loading tracks"></i>{:else}<span class="section-count">{lib.albumTracks.length}</span>{/if}
   </h3>
   <TrackTable tracks={lib.albumTracks} showAlbumCol={false} />
-  {#if !lib.tracksLoading && lib.albumTracks.length === 0}<p class="status">No tracks in this album.</p>{/if}
+  {#if !lib.drillAlbumLoading && lib.albumTracks.length === 0}<p class="status">No tracks in this album.</p>{/if}
 
 <!-- ── ARTIST DETAIL ─────────────────────────────────────────────────────── -->
 {:else if lib.drillArtist}
@@ -93,7 +96,7 @@
   </header>
 
   <!-- Albums compact grid -->
-  {#if lib.albumsLoading}
+  {#if lib.drillArtistLoading && lib.artistAlbums.length === 0}
     <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading albums…</p>
   {:else if lib.artistAlbums.length > 0}
     <h3 class="section-title">Albums <span class="section-count">{lib.artistAlbums.length}</span></h3>
@@ -121,7 +124,7 @@
   {/if}
 
   <!-- Tracks grouped by album -->
-  {#if lib.tracksLoading}
+  {#if lib.drillArtistLoading && lib.artistTracks.length === 0}
     <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading tracks…</p>
   {:else if lib.artistTracksByAlbum.length > 0}
     <h3 class="section-title tracks-title">Tracks <span class="section-count">{lib.artistTracks.length}</span></h3>
@@ -132,7 +135,7 @@
             <div class="cover-wrap album-section-thumb">
               <PixelCover src={remoteCover(group.albumCover)} seed="album:{group.albumId}" alt="" />
             </div>
-            {@const fullAlbum = lib.albums.find(x => x.id === group.albumId)}
+            {@const fullAlbum = lib.artistAlbums.find(x => x.id === group.albumId)}
             {#if fullAlbum}
               <span class="album-section-name title-link"
                 onclick={() => runNavigation(() => lib.drillIntoAlbum(fullAlbum))}
@@ -151,7 +154,7 @@
         <TrackTable tracks={group.tracks} showAlbumCol={false} />
       </section>
     {/each}
-  {:else if !lib.albumsLoading && lib.artistAlbums.length === 0}
+  {:else if !lib.drillArtistLoading && lib.artistAlbums.length === 0}
     <div class="empty">
       <i class="pxi pxi-user" aria-hidden="true"></i>
       <p class="empty-title">No content found for this artist.</p>
@@ -159,7 +162,7 @@
   {/if}
 
 <!-- ── LOADING / ERROR ────────────────────────────────────────────────────── -->
-{:else if (lib.drillArtistId != null && !lib.artistsLoaded) || lib.artistsLoading}
+{:else if (lib.drillArtistId != null && lib.drillArtistLoading) || lib.artistsLoading}
   <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
 {:else if lib.artistsError}
   <div class="callout callout-error" role="alert">
@@ -207,7 +210,7 @@
           </button>
         </div>
       </div>
-      <span class="count">{lib.filteredArtists.length} artist{lib.filteredArtists.length !== 1 ? 's' : ''}</span>
+      <span class="count">{lib.artistsTotal} artist{lib.artistsTotal !== 1 ? 's' : ''}</span>
     {/snippet}
   </LibraryOptions>
 
@@ -297,6 +300,13 @@
         </div>
       {/snippet}
     </VirtualCardGrid>
+  {/if}
+  {#if lib.artistsHasMore}
+    <div class="status" use:infiniteScroll={() => lib.loadMoreArtists()}>
+      {#if lib.artistsLoadingMore}
+        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading more…
+      {/if}
+    </div>
   {/if}
   {#if lib.filteredArtists.length === 0}
     <div class="empty">

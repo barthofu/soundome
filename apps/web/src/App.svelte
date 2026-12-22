@@ -79,7 +79,7 @@
     const stopTheme = observeTheme();
     const stopHaptics = installHaptics();
     refreshCounts();
-    lib.loadAll();
+    lib.loadCounts();
     getVersion().then((v) => (version = v));
     const interval = setInterval(refreshCounts, 5_000);
 
@@ -179,10 +179,10 @@
     },
   ]);
   const libraryTabs: { id: LibraryTab; label: string; icon: string; count: () => number }[] = [
-    { id: 'artists', label: 'Artists', icon: 'mic', count: () => lib.artists.length },
-    { id: 'albums', label: 'Albums', icon: 'album', count: () => lib.albums.length },
-    { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.tracks.length },
-    { id: 'playlists', label: 'Playlists', icon: 'bulletlist', count: () => lib.playlists.length },
+    { id: 'artists', label: 'Artists', icon: 'mic', count: () => lib.counts.artists },
+    { id: 'albums', label: 'Albums', icon: 'album', count: () => lib.counts.albums },
+    { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.counts.tracks_finalized },
+    { id: 'playlists', label: 'Playlists', icon: 'bulletlist', count: () => lib.counts.playlists },
   ];
 
   const themeIcon = $derived(
@@ -216,7 +216,7 @@
     <section class="side-group" aria-labelledby="side-library">
       <h2 class="side-head" id="side-library">
         <span>Your library</span>
-        <span class="side-count">{lib.tracks.length} tracks</span>
+        <span class="side-count">{lib.counts.tracks} tracks</span>
       </h2>
       {#each libraryTabs as t}
         <button

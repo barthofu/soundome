@@ -167,23 +167,39 @@ pub async fn get_tracks(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<Vec<TrackDto>>, crate::utils::error::Error> {
     let services = Arc::clone(services);
-    db.run(move |conn| services.track_service.get_by_artist(conn, id))
-        .await
-        .map(|tracks| {
-            Json(
-                tracks
-                    .into_iter()
-                    .filter_map(TrackDto::from_track)
-                    .collect(),
-            )
+    db.run(
+        move |conn| -> shared::types::SoundomeResult<(
+            Vec<shared::models::Track>,
+            Vec<(i32, shared::models::Rating)>,
+        )> {
+            let tracks = services.track_service.get_by_artist(conn, id)?;
+            let ratings = services.track_service.get_ratings(conn)?;
+            Ok((tracks, ratings))
+        },
+    )
+    .await
+    .map(|(tracks, ratings)| {
+        let ratings: std::collections::HashMap<i32, shared::models::Rating> =
+            ratings.into_iter().collect();
+        Json(
+            tracks
+                .into_iter()
+                .filter_map(|t| {
+                    let tid = t.id?;
+                    let mut dto = TrackDto::from_track(t)?;
+                    dto.rating = ratings.get(&tid).copied();
+                    Some(dto)
+                })
+                .collect(),
+        )
+    })
+    .map_err(|err| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
         })
-        .map_err(|err| {
-            crate::utils::error::Error::Custom(CustomError {
-                status: Status::InternalServerError,
-                code: "Internal".to_string(),
-                message: err.to_string(),
-            })
-        })
+    })
 }
 
 /// All albums belonging to an artist (artist drill-down view).

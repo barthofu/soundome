@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { getArtistNames } from '../api';
   import { lib } from './store.svelte';
 
   interface Props {
@@ -13,13 +15,20 @@
   let inputEl: HTMLInputElement | undefined = $state(undefined);
   let highlighted = $state(0);
   let focused = $state(false);
+  let allArtistNames: { id: number; name: string }[] = $state([]);
 
-  // Case-insensitive index over the already-loaded artist list (`lib.artists`),
-  // keyed by lowercased name for O(1) exact-match lookups. Rebuilt only when the
-  // underlying artist list changes, not on every keystroke.
+  onMount(() => {
+    getArtistNames()
+      .then((list) => { allArtistNames = list; })
+      .catch(() => { /* falls back to currently loaded lib.artists */ });
+  });
+
+  let sourceArtists = $derived(allArtistNames.length > 0 ? allArtistNames : lib.artists);
+
+  // Case-insensitive index over all known artists, keyed by lowercased name for O(1) exact-match lookups.
   let nameIndex = $derived.by(() => {
     const map = new Map<string, { id: number; name: string }>();
-    for (const a of lib.artists) map.set(a.name.toLowerCase(), { id: a.id, name: a.name });
+    for (const a of sourceArtists) map.set(a.name.toLowerCase(), { id: a.id, name: a.name });
     return map;
   });
 
@@ -29,7 +38,7 @@
     const q = query.trim().toLowerCase();
     if (!q) return [];
     const out: { id: number; name: string }[] = [];
-    for (const a of lib.artists) {
+    for (const a of sourceArtists) {
       if (selectedLower.has(a.name.toLowerCase())) continue;
       if (a.name.toLowerCase().includes(q)) {
         out.push({ id: a.id, name: a.name });

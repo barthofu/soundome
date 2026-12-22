@@ -80,6 +80,10 @@ pub struct TrackQuery {
     pub sort_dir: SortDir,
     /// `Some(true)`/`Some(false)` restricts to validated/pending tracks; `None` = all.
     pub needs_validation: Option<bool>,
+    /// Optional rating filter (`Liked` / `Disliked`).
+    pub rating: Option<shared::models::Rating>,
+    /// When `true`, restricts to lossless audio file extensions (`.flac`, `.wav`, `.wave`, `.aiff`, `.alac`).
+    pub lossless_only: bool,
 }
 
 #[derive(Debug, Clone)]

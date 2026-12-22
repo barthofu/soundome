@@ -4,6 +4,7 @@
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
   import { runNavigation } from '../navigation-motion';
+  import { infiniteScroll } from '../utils/infiniteScroll';
   import type { PlaylistTrackDto } from '../types';
 
   function fmtDuration(secs: number | null): string {
@@ -117,7 +118,7 @@
           {lib.refreshing ? 'Refreshing…' : 'Refresh playlists'}
         </button>
       </div>
-      <span class="count">{lib.filteredPlaylists.length} playlist{lib.filteredPlaylists.length !== 1 ? 's' : ''}</span>
+      <span class="count">{lib.playlistsTotal} playlist{lib.playlistsTotal !== 1 ? 's' : ''}</span>
     {/snippet}
   </LibraryOptions>
 
@@ -145,6 +146,13 @@
         </div>
       {/each}
     </div>
+    {#if lib.playlistsHasMore}
+      <div class="status" use:infiniteScroll={() => lib.loadMorePlaylists()}>
+        {#if lib.playlistsLoadingMore}
+          <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading more…
+        {/if}
+      </div>
+    {/if}
   {/if}
 {/if}
 

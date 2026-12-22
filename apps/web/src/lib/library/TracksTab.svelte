@@ -10,6 +10,7 @@
   import { trackCoverSeed } from '../pixel-art';
   import { pop } from '../motion';
   import { phone } from '../viewport.svelte';
+  import { infiniteScroll } from '../utils/infiniteScroll';
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
 
@@ -65,7 +66,7 @@
           </button>
         </div>
       </div>
-      <span class="count">{lib.filteredTracks.length} track{lib.filteredTracks.length !== 1 ? 's' : ''}</span>
+      <span class="count">{lib.tracksTotal} track{lib.tracksTotal !== 1 ? 's' : ''}</span>
     {/snippet}
   </LibraryOptions>
   </div>
@@ -123,6 +124,13 @@
           {/if}
         </div>
       {/each}
+    </div>
+  {/if}
+  {#if lib.tracksHasMore}
+    <div class="status" use:infiniteScroll={() => lib.loadMoreTracks()}>
+      {#if lib.tracksLoadingMore}
+        <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading more…
+      {/if}
     </div>
   {/if}
   {#if lib.filteredTracks.length === 0}

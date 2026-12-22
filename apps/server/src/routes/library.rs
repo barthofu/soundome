@@ -23,6 +23,21 @@ use crate::utils::{
 // DTOs
 // ================================================================================================
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryCountsDto {
+    /// Total number of tracks in the database (finalized + pending validation).
+    pub tracks: i64,
+    /// Number of finalized tracks (`needs_validation = false`).
+    pub tracks_finalized: i64,
+    /// Number of tracks awaiting manual validation (`needs_validation = true`).
+    pub needs_validation: i64,
+    pub albums: i64,
+    pub artists: i64,
+    pub playlists: i64,
+    pub liked: i64,
+    pub disliked: i64,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScanRequest {
     /// Override the library root to scan. Defaults to `general.base_library_dir`.
@@ -116,6 +131,54 @@ pub struct IngestFilesResponse {
 // ================================================================================================
 // Routes
 // ================================================================================================
+
+/// Return lightweight aggregate counts for the entire library in a single DB round-trip.
+///
+/// Used by the web UI sidebar and header so counters appear immediately without
+/// fetching full collections.
+#[openapi(tag = "library")]
+#[get("/library/counts")]
+pub async fn counts(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<LibraryCountsDto>, Error> {
+    let services = Arc::clone(services);
+    db.run(move |conn| -> shared::types::SoundomeResult<LibraryCountsDto> {
+        let tracks = services.track_service.count(conn)?;
+        let needs_validation = services.track_service.count_pending_validations(conn)?;
+        let albums = services.album_service.count(conn)?;
+        let artists = services.artist_service.count(conn)?;
+        let playlists = services.playlist_service.count(conn)?;
+        let ratings = services.track_service.get_ratings(conn)?;
+        let mut liked = 0i64;
+        let mut disliked = 0i64;
+        for (_, r) in ratings {
+            match r {
+                shared::models::Rating::Liked => liked += 1,
+                shared::models::Rating::Disliked => disliked += 1,
+            }
+        }
+        Ok(LibraryCountsDto {
+            tracks,
+            tracks_finalized: (tracks - needs_validation).max(0),
+            needs_validation,
+            albums,
+            artists,
+            playlists,
+            liked,
+            disliked,
+        })
+    })
+    .await
+    .map(Json)
+    .map_err(|err| {
+        Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
+        })
+    })
+}
 
 /// Scan the library directory and reconcile the filesystem against the database.
 ///

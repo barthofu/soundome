@@ -107,11 +107,18 @@ impl DieselTrackRepository {
         &self,
         conn: &mut SqliteConnection,
         needs_validation: Option<bool>,
+        rating: Option<shared::models::Rating>,
+        lossless_only: bool,
         search: Option<&str>,
         dir: SortDir,
         limit: i64,
         offset: i64,
     ) -> SoundomeResult<Vec<i32>> {
+        let lossless_clause = if lossless_only {
+            " AND (LOWER(t.file_path) LIKE '%.flac' OR LOWER(t.file_path) LIKE '%.wav' OR LOWER(t.file_path) LIKE '%.wave' OR LOWER(t.file_path) LIKE '%.aiff' OR LOWER(t.file_path) LIKE '%.alac')"
+        } else {
+            ""
+        };
         let sql = format!(
             "SELECT t.id AS id \
              FROM track t \
@@ -121,21 +128,26 @@ impl DieselTrackRepository {
                  GROUP BY at.track_id \
              ) ta ON ta.track_id = t.id \
              WHERE (? IS NULL OR t.needs_validation = ?) \
+               AND (? IS NULL OR t.rating = ?) \
                AND (? IS NULL OR t.title LIKE ? OR t.id IN ( \
                      SELECT at2.track_id FROM artist_tracks at2 \
                      JOIN artist ar2 ON at2.artist_id = ar2.id \
                      WHERE ar2.name LIKE ? \
-                   )) \
+                   )){} \
              ORDER BY ta.artist_name {} \
              LIMIT ? OFFSET ?",
+            lossless_clause,
             dir.as_sql()
         );
 
         let pattern = search.map(|s| format!("%{}%", s));
+        let rating_str = rating.map(|r| r.as_db().to_string());
 
         let rows: Vec<IdRow> = diesel::sql_query(sql)
             .bind::<Nullable<Bool>, _>(needs_validation)
             .bind::<Nullable<Bool>, _>(needs_validation)
+            .bind::<Nullable<Text>, _>(rating_str.clone())
+            .bind::<Nullable<Text>, _>(rating_str)
             .bind::<Nullable<Text>, _>(pattern.clone())
             .bind::<Nullable<Text>, _>(pattern.clone())
             .bind::<Nullable<Text>, _>(pattern)
@@ -817,6 +829,19 @@ impl TrackRepository for DieselTrackRepository {
             if let Some(nv) = q.needs_validation {
                 count_q = count_q.filter(schema::track::needs_validation.eq(nv));
             }
+            if let Some(r) = q.rating {
+                count_q = count_q.filter(schema::track::rating.eq(r.as_db()));
+            }
+            if q.lossless_only {
+                count_q = count_q.filter(
+                    schema::track::file_path
+                        .like("%.flac")
+                        .or(schema::track::file_path.like("%.wav"))
+                        .or(schema::track::file_path.like("%.wave"))
+                        .or(schema::track::file_path.like("%.aiff"))
+                        .or(schema::track::file_path.like("%.alac")),
+                );
+            }
             if let Some(term) = &q.search {
                 let like = format!("%{}%", term);
                 count_q = count_q.filter(
@@ -835,6 +860,8 @@ impl TrackRepository for DieselTrackRepository {
             TrackSortBy::Artist => self.ordered_track_ids_by_artist(
                 conn,
                 q.needs_validation,
+                q.rating,
+                q.lossless_only,
                 q.search.as_deref(),
                 q.sort_dir,
                 q.limit,
@@ -849,6 +876,19 @@ impl TrackRepository for DieselTrackRepository {
                     .into_boxed();
                 if let Some(nv) = q.needs_validation {
                     query = query.filter(schema::track::needs_validation.eq(nv));
+                }
+                if let Some(r) = q.rating {
+                    query = query.filter(schema::track::rating.eq(r.as_db()));
+                }
+                if q.lossless_only {
+                    query = query.filter(
+                        schema::track::file_path
+                            .like("%.flac")
+                            .or(schema::track::file_path.like("%.wav"))
+                            .or(schema::track::file_path.like("%.wave"))
+                            .or(schema::track::file_path.like("%.aiff"))
+                            .or(schema::track::file_path.like("%.alac")),
+                    );
                 }
                 if let Some(term) = &q.search {
                     let like = format!("%{}%", term);
@@ -878,6 +918,19 @@ impl TrackRepository for DieselTrackRepository {
                 let mut query = schema::track::table.into_boxed();
                 if let Some(nv) = q.needs_validation {
                     query = query.filter(schema::track::needs_validation.eq(nv));
+                }
+                if let Some(r) = q.rating {
+                    query = query.filter(schema::track::rating.eq(r.as_db()));
+                }
+                if q.lossless_only {
+                    query = query.filter(
+                        schema::track::file_path
+                            .like("%.flac")
+                            .or(schema::track::file_path.like("%.wav"))
+                            .or(schema::track::file_path.like("%.wave"))
+                            .or(schema::track::file_path.like("%.aiff"))
+                            .or(schema::track::file_path.like("%.alac")),
+                    );
                 }
                 if let Some(term) = &q.search {
                     let like = format!("%{}%", term);

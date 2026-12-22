@@ -14,6 +14,7 @@
  * `getAlbum`/`getArtist`/`getPlaylist` instead of holding its own copy. A
  * single upsert after an edit is therefore immediately visible everywhere.
  */
+import { SvelteMap } from 'svelte/reactivity';
 import type {
   LibraryTrackDto,
   LibraryAlbumDto,
@@ -22,10 +23,10 @@ import type {
 } from '../types';
 
 function createEntityCache() {
-  const tracks: Map<number, LibraryTrackDto> = $state(new Map());
-  const albums: Map<number, LibraryAlbumDto> = $state(new Map());
-  const artists: Map<number, LibraryArtistDto> = $state(new Map());
-  const playlists: Map<number, LibraryPlaylistDto> = $state(new Map());
+  const tracks = new SvelteMap<number, LibraryTrackDto>();
+  const albums = new SvelteMap<number, LibraryAlbumDto>();
+  const artists = new SvelteMap<number, LibraryArtistDto>();
+  const playlists = new SvelteMap<number, LibraryPlaylistDto>();
 
   function upsertTrack(t: LibraryTrackDto) { tracks.set(t.id, t); }
   function upsertAlbum(a: LibraryAlbumDto) { albums.set(a.id, a); }

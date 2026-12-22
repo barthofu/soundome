@@ -1,12 +1,14 @@
 import {
-  getTracks, updateTrack, cleanTrackWithAI, deleteTrack, setTrackRating,
-  getAlbums, updateAlbum, deleteAlbum, mergeAlbums,
-  getArtists, updateArtist, deleteArtist, mergeArtists,
+  getLibraryCounts,
+  getTracksPage, updateTrack, cleanTrackWithAI, deleteTrack, setTrackRating,
+  getAlbumsPage, getAlbum, getAlbumNames, getAlbumTracks, updateAlbum, deleteAlbum, mergeAlbums,
+  getArtistsPage, getArtist, getArtistNames, getArtistAlbums, getArtistTracks, updateArtist, deleteArtist, mergeArtists,
   uploadArtistImage, uploadAlbumImage, uploadTrackImage,
   fetchArtistIconFromReferences, fetchAlbumCoverFromReferences,
   batchFetchArtistIcons, batchFetchAlbumCovers,
-  getPlaylists, getPlaylistTracks, deletePlaylist,
+  getPlaylistsPage, getPlaylistTracks, deletePlaylist,
   addEntityReference, deleteEntityReference,
+  type LibraryCountsDto,
 } from '../api';
 import type {
   LibraryTrackDto, UpdateTrackBody, TrackRating,
@@ -17,6 +19,7 @@ import type {
 } from '../types';
 import { type GlobalPlayer, type PlayerTrack } from '../player';
 import { trackCoverSeed } from '../pixel-art';
+import { entityCache } from './entityCache.svelte';
 
 export type Tab = 'artists' | 'albums' | 'tracks' | 'playlists';
 export type ViewMode = 'list' | 'grid';
@@ -32,9 +35,15 @@ export type EditState =
   | null;
 export type HoveredItem = { type: 'track' | 'album' | 'artist'; id: number } | null;
 
+const PAGE_SIZE = 60;
+const STALE_MS = 60_000;
+const SEARCH_DEBOUNCE_MS = 220;
+
+function isAbortError(e: unknown): boolean {
+  return e instanceof DOMException && e.name === 'AbortError';
+}
+
 // ── Playback ─────────────────────────────────────────────────────────────────
-// The Library page owns the audio element and hands these controls to every
-// track list through context. Tracks without a local file are not playable.
 export interface LibraryPlayer {
   play(track: LibraryTrackDto, queue?: LibraryTrackDto[]): void;
   isCurrent(id: number): boolean;
@@ -42,8 +51,6 @@ export interface LibraryPlayer {
 }
 export const LIBRARY_PLAYER = Symbol('library-player');
 
-// Most YouTube-sourced tracks have no cover in the DB, but their source/provider
-// reference carries the video id — derive the thumbnail from it.
 function ytThumb(refs: { external_url: string | null }[]): string | null {
   for (const r of refs) {
     const m = (r.external_url ?? '').match(/[?&]v=([A-Za-z0-9_-]{11})|youtu\.be\/([A-Za-z0-9_-]{11})/);
@@ -72,9 +79,6 @@ export function toPlayerTrack(t: LibraryTrackDto): PlayerTrack {
   };
 }
 
-// Build the LIBRARY_PLAYER bridge over the app-wide player. `queueFallback`
-// supplies the queue when a caller does not pass its own visible list. Shared by
-// the Library and Liked pages so the mapping never diverges.
 export function createLibraryPlayer(
   player: GlobalPlayer | undefined,
   queueFallback: () => LibraryTrackDto[],
@@ -90,7 +94,7 @@ export function createLibraryPlayer(
   };
 }
 
-// ── Artist name similarity helpers ────────────────────────────────────────────
+// ── Similarity helpers ───────────────────────────────────────────────────────
 function _editDistance(a: string, b: string): number {
   const m = a.length, n = b.length;
   const dp: number[] = Array.from({ length: n + 1 }, (_, i) => i);
@@ -105,68 +109,6 @@ function _editDistance(a: string, b: string): number {
   return dp[n];
 }
 
-// ── Sorting helpers ──────────────────────────────────────────────────────────
-function sortArtists(list: LibraryArtistDto[], by: ArtistSortBy, dir: SortDirection, tracks: LibraryTrackDto[], albums: LibraryAlbumDto[]): LibraryArtistDto[] {
-  const sorted = [...list].sort((a, b) => {
-    let cmp = 0;
-    if (by === 'name') {
-      cmp = a.name.localeCompare(b.name);
-    } else if (by === 'track_count') {
-      const aCount = tracks.filter(t => t.artists.some(ar => ar.id === a.id)).length;
-      const bCount = tracks.filter(t => t.artists.some(ar => ar.id === b.id)).length;
-      cmp = aCount - bCount;
-    } else if (by === 'album_count') {
-      const aCount = albums.filter(al => al.artists.some(ar => ar.id === a.id)).length;
-      const bCount = albums.filter(al => al.artists.some(ar => ar.id === b.id)).length;
-      cmp = aCount - bCount;
-    }
-    return dir === 'asc' ? cmp : -cmp;
-  });
-  return sorted;
-}
-
-function sortAlbums(list: LibraryAlbumDto[], by: AlbumSortBy, dir: SortDirection, tracks: LibraryTrackDto[]): LibraryAlbumDto[] {
-  const sorted = [...list].sort((a, b) => {
-    let cmp = 0;
-    if (by === 'title') {
-      cmp = a.title.localeCompare(b.title);
-    } else if (by === 'date') {
-      cmp = (a.date ?? '').localeCompare(b.date ?? '');
-    } else if (by === 'artist') {
-      const aArtist = a.artists.map(x => x.name).join(', ');
-      const bArtist = b.artists.map(x => x.name).join(', ');
-      cmp = aArtist.localeCompare(bArtist);
-    } else if (by === 'track_count') {
-      const aCount = tracks.filter(t => t.album?.id === a.id).length;
-      const bCount = tracks.filter(t => t.album?.id === b.id).length;
-      cmp = aCount - bCount;
-    }
-    return dir === 'asc' ? cmp : -cmp;
-  });
-  return sorted;
-}
-
-function sortTracks(list: LibraryTrackDto[], by: TrackSortBy, dir: SortDirection): LibraryTrackDto[] {
-  const sorted = [...list].sort((a, b) => {
-    let cmp = 0;
-    if (by === 'title') {
-      cmp = a.title.localeCompare(b.title);
-    } else if (by === 'artist') {
-      const aArtist = a.artists.map(x => x.name).join(', ');
-      const bArtist = b.artists.map(x => x.name).join(', ');
-      cmp = aArtist.localeCompare(bArtist);
-    } else if (by === 'album') {
-      cmp = (a.album?.title ?? '').localeCompare(b.album?.title ?? '');
-    } else if (by === 'date') {
-      cmp = (a.date ?? '').localeCompare(b.date ?? '');
-    } else if (by === 'duration') {
-      cmp = (a.duration ?? 0) - (b.duration ?? 0);
-    }
-    return dir === 'asc' ? cmp : -cmp;
-  });
-  return sorted;
-}
-
 export function areSimilarArtistNames(a: string, b: string): boolean {
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const na = norm(a), nb = norm(b);
@@ -177,9 +119,15 @@ export function areSimilarArtistNames(a: string, b: string): boolean {
   return dist <= 2 || (maxLen >= 8 && dist / maxLen <= 0.2);
 }
 
-// ── Album title similarity helper (mirrors artist name similarity) ───────────
 export function areSimilarAlbumNames(a: string, b: string): boolean {
   return areSimilarArtistNames(a, b);
+}
+
+function mapTrackFilterToApi(f: TrackFilter): 'ok' | 'pending' | 'lossless' | 'liked' {
+  if (f === 'review') return 'pending';
+  if (f === 'lossless') return 'lossless';
+  if (f === 'liked') return 'liked';
+  return 'ok';
 }
 
 function createLibraryStore() {
@@ -195,44 +143,102 @@ function createLibraryStore() {
     return { tab: t, artistId: aid, albumId: bid, playlistId: pid };
   })();
 
-  // ── State ──────────────────────────────────────────────────────────────────
+  // ── View & navigation state ────────────────────────────────────────────────
   let tab: Tab = $state(_initHash.tab);
   let tracksView: ViewMode = $state('list');
   let albumsView: ViewMode = $state('grid');
   let artistsView: ViewMode = $state('grid');
 
-  // Sort state
   let artistsSortBy: ArtistSortBy = $state('name');
   let artistsSortDir: SortDirection = $state('asc');
   let albumsSortBy: AlbumSortBy = $state('title');
   let albumsSortDir: SortDirection = $state('asc');
   let tracksSortBy: TrackSortBy = $state('title');
   let tracksSortDir: SortDirection = $state('asc');
-  // The player registers this so the store can tell it when a track is disliked
-  // (from anywhere); the player skips it if it is the one currently playing.
+
+  let trackSearch = $state('');
+  let trackFilter = $state<TrackFilter>('all');
+  let albumSearch = $state('');
+  let artistSearch = $state('');
+  let playlistSearch = $state('');
+
   let onTrackDisliked: ((id: number) => void) | null = null;
 
-  let tracks: LibraryTrackDto[] = $state([]);
+  // ── Global lightweight counts (never wiped to 0 on refresh/tab switch) ─────
+  let counts: LibraryCountsDto = $state({
+    tracks: 0,
+    tracks_finalized: 0,
+    needs_validation: 0,
+    albums: 0,
+    artists: 0,
+    playlists: 0,
+    liked: 0,
+    disliked: 0,
+  });
+  let countsLoaded = $state(false);
+  let countsFetchedAt = 0;
+  let countsInFlight: Promise<void> | null = null;
+
+  // ── Per-tab paginated state (normalized IDs backed by entityCache) ─────────
+  let trackIds: number[] = $state([]);
+  let tracksTotal = $state(0);
+  let tracksPage = 0;
   let tracksLoaded = $state(false);
   let tracksLoading = $state(false);
+  let tracksLoadingMore = $state(false);
+  let tracksRevalidating = $state(false);
   let tracksError: string | null = $state(null);
+  let tracksFetchedAt = 0;
+  let tracksAbort: AbortController | null = null;
+  let hiddenReviewMatches = $state(0);
 
-  let albums: LibraryAlbumDto[] = $state([]);
+  let albumIds: number[] = $state([]);
+  let albumsTotal = $state(0);
+  let albumsPage = 0;
   let albumsLoaded = $state(false);
   let albumsLoading = $state(false);
+  let albumsLoadingMore = $state(false);
+  let albumsRevalidating = $state(false);
   let albumsError: string | null = $state(null);
+  let albumsFetchedAt = 0;
+  let albumsAbort: AbortController | null = null;
 
-  let artists: LibraryArtistDto[] = $state([]);
+  let artistIds: number[] = $state([]);
+  let artistsTotal = $state(0);
+  let artistsPage = 0;
   let artistsLoaded = $state(false);
   let artistsLoading = $state(false);
+  let artistsLoadingMore = $state(false);
+  let artistsRevalidating = $state(false);
   let artistsError: string | null = $state(null);
+  let artistsFetchedAt = 0;
+  let artistsAbort: AbortController | null = null;
 
-  let playlists: LibraryPlaylistDto[] = $state([]);
+  let playlistIds: number[] = $state([]);
+  let playlistsTotal = $state(0);
+  let playlistsPage = 0;
   let playlistsLoaded = $state(false);
   let playlistsLoading = $state(false);
+  let playlistsLoadingMore = $state(false);
+  let playlistsRevalidating = $state(false);
   let playlistsError: string | null = $state(null);
+  let playlistsFetchedAt = 0;
+  let playlistsAbort: AbortController | null = null;
 
+  // ── Drill-down state (artist / album / playlist) ───────────────────────────
+  let drillArtistId: number | null = $state(_initHash.artistId);
+  let drillAlbumId: number | null = $state(_initHash.albumId);
   let drillPlaylistId: number | null = $state(_initHash.playlistId);
+
+  let drillArtistAlbumIds: number[] = $state([]);
+  let drillArtistTrackIds: number[] = $state([]);
+  let drillArtistLoading = $state(false);
+  let drillArtistLoadedId: number | null = null;
+
+  let drillAlbumTrackIds: number[] = $state([]);
+  let drillAlbumLoading = $state(false);
+  let drillAlbumLoadedId: number | null = null;
+
   let drillPlaylistTracks: PlaylistTrackDto[] = $state([]);
   let drillPlaylistTracksLoading = $state(false);
   let drillPlaylistTracksError: string | null = $state(null);
@@ -241,15 +247,7 @@ function createLibraryStore() {
   let refreshing = $state(false);
   let lastRefreshed: Date | null = $state(null);
 
-  let trackSearch = $state('');
-  let trackFilter = $state<TrackFilter>('all');
-  let albumSearch = $state('');
-  let artistSearch = $state('');
-  let playlistSearch = $state('');
-
-  let drillArtistId: number | null = $state(_initHash.artistId);
-  let drillAlbumId: number | null = $state(_initHash.albumId);
-
+  // ── Edit / batch / hover state ─────────────────────────────────────────────
   let editState: EditState = $state(null);
   let editSaving = $state(false);
   let aiCleaning = $state(false);
@@ -265,40 +263,80 @@ function createLibraryStore() {
 
   let hoveredItem: HoveredItem = $state(null);
 
-  // ── Artist selection / merge state ─────────────────────────────────────────
+  // ── Selection / merge / on-demand similarity state ─────────────────────────
   let selectedArtistIds: Set<number> = $state(new Set());
   let mergePicking = $state(false);
   let mergeSaving = $state(false);
   let similarFilterActive = $state(false);
+  let similarArtistIds: Set<number> = $state(new Set());
+  let similarArtistsComputed = false;
 
-  // ── Album selection / merge state ──────────────────────────────────────────
   let selectedAlbumIds: Set<number> = $state(new Set());
   let albumMergePicking = $state(false);
   let albumMergeSaving = $state(false);
   let albumSimilarFilterActive = $state(false);
+  let similarAlbumIds: Set<number> = $state(new Set());
+  let similarAlbumsComputed = false;
 
-  // ── Derived ────────────────────────────────────────────────────────────────
+  // ── Debounce timers (non-reactive) ─────────────────────────────────────────
+  let trackSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let albumSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let artistSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let playlistSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // ── Derived lists (resolved live from entityCache) ─────────────────────────
+  let tracks = $derived(
+    trackIds
+      .map((id) => entityCache.getTrack(id))
+      .filter((t): t is LibraryTrackDto => t !== undefined),
+  );
+  let albums = $derived(
+    albumIds
+      .map((id) => entityCache.getAlbum(id))
+      .filter((a): a is LibraryAlbumDto => a !== undefined),
+  );
+  let artists = $derived(
+    artistIds
+      .map((id) => entityCache.getArtist(id))
+      .filter((a): a is LibraryArtistDto => a !== undefined),
+  );
+  let playlists = $derived(
+    playlistIds
+      .map((id) => entityCache.getPlaylist(id))
+      .filter((p): p is LibraryPlaylistDto => p !== undefined),
+  );
+
+  let tracksHasMore = $derived(trackIds.length < tracksTotal);
+  let albumsHasMore = $derived(albumIds.length < albumsTotal);
+  let artistsHasMore = $derived(artistIds.length < artistsTotal);
+  let playlistsHasMore = $derived(playlistIds.length < playlistsTotal);
+
   let drillArtist = $derived(
-    drillArtistId != null ? (artists.find(a => a.id === drillArtistId) ?? null) : null
+    drillArtistId != null ? (entityCache.getArtist(drillArtistId) ?? null) : null,
   );
   let drillAlbum = $derived(
-    drillAlbumId != null ? (albums.find(a => a.id === drillAlbumId) ?? null) : null
+    drillAlbumId != null ? (entityCache.getAlbum(drillAlbumId) ?? null) : null,
   );
   let drillPlaylist = $derived(
-    drillPlaylistId != null ? (playlists.find(p => p.id === drillPlaylistId) ?? null) : null
+    drillPlaylistId != null ? (entityCache.getPlaylist(drillPlaylistId) ?? null) : null,
   );
-  let artistAlbums = $derived.by(() => {
-    const d = drillArtist; if (!d) return [];
-    return albums.filter(a => a.artists.some(ar => ar.id === d.id));
-  });
-  let artistTracks = $derived.by(() => {
-    const d = drillArtist; if (!d) return [];
-    return tracks.filter(t => t.artists.some(a => a.id === d.id));
-  });
-  let albumTracks = $derived.by(() => {
-    const d = drillAlbum; if (!d) return [];
-    return tracks.filter(t => t.album?.id === d.id);
-  });
+
+  let artistAlbums = $derived(
+    drillArtistAlbumIds
+      .map((id) => entityCache.getAlbum(id))
+      .filter((a): a is LibraryAlbumDto => a !== undefined),
+  );
+  let artistTracks = $derived(
+    drillArtistTrackIds
+      .map((id) => entityCache.getTrack(id))
+      .filter((t): t is LibraryTrackDto => t !== undefined),
+  );
+  let albumTracks = $derived(
+    drillAlbumTrackIds
+      .map((id) => entityCache.getTrack(id))
+      .filter((t): t is LibraryTrackDto => t !== undefined),
+  );
+
   let artistTracksByAlbum = $derived.by(() => {
     if (!drillArtist) return [];
     type Group = { albumId: number | null; albumTitle: string | null; albumCover: string | null; tracks: LibraryTrackDto[] };
@@ -310,87 +348,466 @@ function createLibraryStore() {
     }
     const result: Group[] = [];
     for (const [, grp] of map) {
-      const fullAlbum = grp.albumId != null ? albums.find(a => a.id === grp.albumId) : null;
+      const fullAlbum = grp.albumId != null ? entityCache.getAlbum(grp.albumId) : null;
       result.push({ ...grp, albumCover: fullAlbum?.cover ?? null });
     }
     result.sort((a, b) => {
       if (a.albumId === null) return 1;
       if (b.albumId === null) return -1;
-      const aDate = albums.find(x => x.id === a.albumId)?.date ?? '';
-      const bDate = albums.find(x => x.id === b.albumId)?.date ?? '';
+      const aDate = entityCache.getAlbum(a.albumId)?.date ?? '';
+      const bDate = entityCache.getAlbum(b.albumId)?.date ?? '';
       if (aDate !== bDate) return aDate < bDate ? -1 : 1;
       return (a.albumTitle ?? '') < (b.albumTitle ?? '') ? -1 : 1;
     });
     return result;
   });
-  let filteredTracks = $derived.by(() => {
-    let list = tracks;
-    const q = trackSearch.trim().toLowerCase();
-    if (q) list = list.filter(t => t.title.toLowerCase().includes(q) || t.artists.some(a => a.name.toLowerCase().includes(q)));
-    if (trackFilter === 'review') {
-      list = list.filter(t => t.needs_validation);
+
+  // Server already filters & sorts; `filtered*` getters stay as aliases for UI compatibility.
+  let filteredTracks = $derived(tracks);
+  let filteredAlbums = $derived(albums);
+  let filteredArtists = $derived(artists);
+  let filteredPlaylists = $derived(playlists);
+
+  let needsReviewCount = $derived(counts.needs_validation);
+  let likedTracks = $derived(tracks.filter((t) => t.rating === 'liked'));
+  let dislikedTracks = $derived(tracks.filter((t) => t.rating === 'disliked'));
+
+  // ── Counts loading (ultra-fast single SQLite round-trip) ───────────────────
+  async function loadCounts(force = false): Promise<void> {
+    if (!force && countsLoaded && Date.now() - countsFetchedAt < STALE_MS) return;
+    if (countsInFlight) return countsInFlight;
+    countsInFlight = (async () => {
+      try {
+        counts = await getLibraryCounts();
+        countsLoaded = true;
+        countsFetchedAt = Date.now();
+      } catch {
+        // Keep previous counts on transient network failure — never zero them out.
+      } finally {
+        countsInFlight = null;
+      }
+    })();
+    return countsInFlight;
+  }
+
+  // ── Paginated loaders (SWR: never wipe existing rows!) ─────────────────────
+  async function loadTracks(options: { reset?: boolean; background?: boolean } = {}) {
+    const { reset = true, background = false } = options;
+    if (reset) {
+      tracksAbort?.abort();
+      tracksAbort = new AbortController();
+    }
+    const signal = tracksAbort?.signal;
+    const isInitial = !tracksLoaded && trackIds.length === 0;
+    if (reset) {
+      if (isInitial && !background) tracksLoading = true;
+      else tracksRevalidating = true;
     } else {
-      // The main library shows finalized tracks only; pending ones live in the
-      // Validations tab (and often shadow a finalized copy, looking like dupes).
-      list = list.filter(t => !t.needs_validation);
-      if (trackFilter === 'lossless') list = list.filter(t => t.quality?.lossless === true);
-      else if (trackFilter === 'liked') list = list.filter(t => t.rating === 'liked');
+      tracksLoadingMore = true;
     }
-    return sortTracks(list, tracksSortBy, tracksSortDir);
-  });
-  // A search in the default (finalized-only) view can hide tracks the user really
-  // has, sitting in Needs review. Count those so the UI can offer to jump there
-  // instead of showing "no results".
-  let hiddenReviewMatches = $derived.by(() => {
-    const q = trackSearch.trim().toLowerCase();
-    if (!q || trackFilter === 'review') return 0;
-    return tracks.filter(
-      (t) =>
-        t.needs_validation &&
-        (t.title.toLowerCase().includes(q) || t.artists.some((a) => a.name.toLowerCase().includes(q))),
-    ).length;
-  });
-  let needsReviewCount = $derived(tracks.filter(t => t.needs_validation).length);
-  let likedTracks = $derived(tracks.filter(t => t.rating === 'liked'));
-  let dislikedTracks = $derived(tracks.filter(t => t.rating === 'disliked'));
-  let filteredAlbums = $derived.by(() => {
-    const q = albumSearch.trim().toLowerCase();
-    let list = !q ? albums : albums.filter(a => a.title.toLowerCase().includes(q) || a.artists.some(ar => ar.name.toLowerCase().includes(q)));
-    return sortAlbums(list, albumsSortBy, albumsSortDir, tracks);
-  });
-  let filteredArtists = $derived.by(() => {
-    const q = artistSearch.trim().toLowerCase();
-    let list = !q ? artists : artists.filter(a => a.name.toLowerCase().includes(q));
-    return sortArtists(list, artistsSortBy, artistsSortDir, tracks, albums);
-  });
-  let filteredPlaylists = $derived.by(() => {
-    const q = playlistSearch.trim().toLowerCase(); if (!q) return playlists;
-    return playlists.filter(p => p.name.toLowerCase().includes(q));
-  });
-  let similarArtistIds = $derived.by(() => {
-    const ids = new Set<number>();
-    for (let i = 0; i < artists.length; i++) {
-      for (let j = i + 1; j < artists.length; j++) {
-        if (areSimilarArtistNames(artists[i].name, artists[j].name)) {
-          ids.add(artists[i].id);
-          ids.add(artists[j].id);
-        }
+    tracksError = null;
+
+    const targetPage = reset ? 1 : tracksPage + 1;
+    const q = trackSearch.trim() || undefined;
+    const apiFilter = mapTrackFilterToApi(trackFilter);
+
+    try {
+      const res = await getTracksPage({
+        page: targetPage,
+        pageSize: PAGE_SIZE,
+        q,
+        sortBy: tracksSortBy,
+        sortDir: tracksSortDir,
+        filter: apiFilter,
+        signal,
+      });
+      if (signal?.aborted) return;
+      entityCache.upsertTracks(res.items);
+      const newIds = res.items.map((t) => t.id);
+      if (reset) {
+        trackIds = newIds;
+      } else {
+        const seen = new Set(trackIds);
+        trackIds = [...trackIds, ...newIds.filter((id) => !seen.has(id))];
+      }
+      tracksTotal = res.total;
+      tracksPage = res.page;
+      tracksLoaded = true;
+      tracksFetchedAt = Date.now();
+      lastRefreshed = new Date();
+
+      // Check if a search hides pending-review matches
+      if (reset && q && trackFilter !== 'review' && counts.needs_validation > 0) {
+        getTracksPage({ page: 1, pageSize: 1, q, filter: 'pending', signal })
+          .then((r) => { if (!signal?.aborted) hiddenReviewMatches = r.total; })
+          .catch(() => {});
+      } else if (reset) {
+        hiddenReviewMatches = 0;
+      }
+    } catch (e) {
+      if (isAbortError(e)) return;
+      tracksError = e instanceof Error ? e.message : String(e);
+      tracksLoaded = true;
+    } finally {
+      if (!signal?.aborted) {
+        tracksLoading = false;
+        tracksLoadingMore = false;
+        tracksRevalidating = false;
       }
     }
-    return ids;
-  });
-  let similarAlbumIds = $derived.by(() => {
-    const ids = new Set<number>();
-    for (let i = 0; i < albums.length; i++) {
-      for (let j = i + 1; j < albums.length; j++) {
-        if (areSimilarAlbumNames(albums[i].title, albums[j].title)) {
-          ids.add(albums[i].id);
-          ids.add(albums[j].id);
-        }
+  }
+
+  async function loadMoreTracks() {
+    if (!tracksHasMore || tracksLoading || tracksLoadingMore) return;
+    await loadTracks({ reset: false });
+  }
+
+  async function loadAlbums(options: { reset?: boolean; background?: boolean } = {}) {
+    const { reset = true, background = false } = options;
+    if (reset) {
+      albumsAbort?.abort();
+      albumsAbort = new AbortController();
+    }
+    const signal = albumsAbort?.signal;
+    const isInitial = !albumsLoaded && albumIds.length === 0;
+    if (reset) {
+      if (isInitial && !background) albumsLoading = true;
+      else albumsRevalidating = true;
+    } else {
+      albumsLoadingMore = true;
+    }
+    albumsError = null;
+
+    const targetPage = reset ? 1 : albumsPage + 1;
+    const q = albumSearch.trim() || undefined;
+
+    try {
+      const res = await getAlbumsPage({
+        page: targetPage,
+        pageSize: PAGE_SIZE,
+        q,
+        sortBy: albumsSortBy,
+        sortDir: albumsSortDir,
+        signal,
+      });
+      if (signal?.aborted) return;
+      entityCache.upsertAlbums(res.items);
+      const newIds = res.items.map((a) => a.id);
+      if (reset) {
+        albumIds = newIds;
+      } else {
+        const seen = new Set(albumIds);
+        albumIds = [...albumIds, ...newIds.filter((id) => !seen.has(id))];
+      }
+      albumsTotal = res.total;
+      albumsPage = res.page;
+      albumsLoaded = true;
+      albumsFetchedAt = Date.now();
+      lastRefreshed = new Date();
+    } catch (e) {
+      if (isAbortError(e)) return;
+      albumsError = e instanceof Error ? e.message : String(e);
+      albumsLoaded = true;
+    } finally {
+      if (!signal?.aborted) {
+        albumsLoading = false;
+        albumsLoadingMore = false;
+        albumsRevalidating = false;
       }
     }
-    return ids;
-  });
+  }
+
+  async function loadMoreAlbums() {
+    if (!albumsHasMore || albumsLoading || albumsLoadingMore) return;
+    await loadAlbums({ reset: false });
+  }
+
+  async function loadArtists(options: { reset?: boolean; background?: boolean } = {}) {
+    const { reset = true, background = false } = options;
+    if (reset) {
+      artistsAbort?.abort();
+      artistsAbort = new AbortController();
+    }
+    const signal = artistsAbort?.signal;
+    const isInitial = !artistsLoaded && artistIds.length === 0;
+    if (reset) {
+      if (isInitial && !background) artistsLoading = true;
+      else artistsRevalidating = true;
+    } else {
+      artistsLoadingMore = true;
+    }
+    artistsError = null;
+
+    const targetPage = reset ? 1 : artistsPage + 1;
+    const q = artistSearch.trim() || undefined;
+
+    try {
+      const res = await getArtistsPage({
+        page: targetPage,
+        pageSize: PAGE_SIZE,
+        q,
+        sortBy: artistsSortBy,
+        sortDir: artistsSortDir,
+        signal,
+      });
+      if (signal?.aborted) return;
+      entityCache.upsertArtists(res.items);
+      const newIds = res.items.map((a) => a.id);
+      if (reset) {
+        artistIds = newIds;
+      } else {
+        const seen = new Set(artistIds);
+        artistIds = [...artistIds, ...newIds.filter((id) => !seen.has(id))];
+      }
+      artistsTotal = res.total;
+      artistsPage = res.page;
+      artistsLoaded = true;
+      artistsFetchedAt = Date.now();
+      lastRefreshed = new Date();
+    } catch (e) {
+      if (isAbortError(e)) return;
+      artistsError = e instanceof Error ? e.message : String(e);
+      artistsLoaded = true;
+    } finally {
+      if (!signal?.aborted) {
+        artistsLoading = false;
+        artistsLoadingMore = false;
+        artistsRevalidating = false;
+      }
+    }
+  }
+
+  async function loadMoreArtists() {
+    if (!artistsHasMore || artistsLoading || artistsLoadingMore) return;
+    await loadArtists({ reset: false });
+  }
+
+  async function loadPlaylists(options: { reset?: boolean; background?: boolean } = {}) {
+    const { reset = true, background = false } = options;
+    if (reset) {
+      playlistsAbort?.abort();
+      playlistsAbort = new AbortController();
+    }
+    const signal = playlistsAbort?.signal;
+    const isInitial = !playlistsLoaded && playlistIds.length === 0;
+    if (reset) {
+      if (isInitial && !background) playlistsLoading = true;
+      else playlistsRevalidating = true;
+    } else {
+      playlistsLoadingMore = true;
+    }
+    playlistsError = null;
+
+    const targetPage = reset ? 1 : playlistsPage + 1;
+    const q = playlistSearch.trim() || undefined;
+
+    try {
+      const res = await getPlaylistsPage({
+        page: targetPage,
+        pageSize: PAGE_SIZE,
+        q,
+        signal,
+      });
+      if (signal?.aborted) return;
+      entityCache.upsertPlaylists(res.items);
+      const newIds = res.items.map((p) => p.id);
+      if (reset) {
+        playlistIds = newIds;
+      } else {
+        const seen = new Set(playlistIds);
+        playlistIds = [...playlistIds, ...newIds.filter((id) => !seen.has(id))];
+      }
+      playlistsTotal = res.total;
+      playlistsPage = res.page;
+      playlistsLoaded = true;
+      playlistsFetchedAt = Date.now();
+      lastRefreshed = new Date();
+    } catch (e) {
+      if (isAbortError(e)) return;
+      playlistsError = e instanceof Error ? e.message : String(e);
+      playlistsLoaded = true;
+    } finally {
+      if (!signal?.aborted) {
+        playlistsLoading = false;
+        playlistsLoadingMore = false;
+        playlistsRevalidating = false;
+      }
+    }
+  }
+
+  async function loadMorePlaylists() {
+    if (!playlistsHasMore || playlistsLoading || playlistsLoadingMore) return;
+    await loadPlaylists({ reset: false });
+  }
+
+  // ── Drill-down loaders ─────────────────────────────────────────────────────
+  async function loadDrillArtist(id: number, force = false) {
+    if (!force && drillArtistLoadedId === id && !drillArtistLoading) return;
+    drillArtistLoading = true;
+    try {
+      const [artistObj, aAlbums, aTracks] = await Promise.all([
+        entityCache.getArtist(id) ? Promise.resolve(entityCache.getArtist(id)!) : getArtist(id),
+        getArtistAlbums(id),
+        getArtistTracks(id),
+      ]);
+      entityCache.upsertArtist(artistObj);
+      entityCache.upsertAlbums(aAlbums);
+      entityCache.upsertTracks(aTracks);
+      if (drillArtistId === id) {
+        drillArtistAlbumIds = aAlbums.map((a) => a.id);
+        drillArtistTrackIds = aTracks.map((t) => t.id);
+        drillArtistLoadedId = id;
+      }
+    } catch {
+      // Keep any cached partial view
+    } finally {
+      drillArtistLoading = false;
+    }
+  }
+
+  async function loadDrillAlbum(id: number, force = false) {
+    if (!force && drillAlbumLoadedId === id && !drillAlbumLoading) return;
+    drillAlbumLoading = true;
+    try {
+      const [albumObj, aTracks] = await Promise.all([
+        entityCache.getAlbum(id) ? Promise.resolve(entityCache.getAlbum(id)!) : getAlbum(id),
+        getAlbumTracks(id),
+      ]);
+      entityCache.upsertAlbum(albumObj);
+      entityCache.upsertTracks(aTracks);
+      if (drillAlbumId === id) {
+        drillAlbumTrackIds = aTracks.map((t) => t.id);
+        drillAlbumLoadedId = id;
+      }
+    } catch {
+      // Keep any cached partial view
+    } finally {
+      drillAlbumLoading = false;
+    }
+  }
+
+  async function loadDrillPlaylistTracks(id: number) {
+    drillPlaylistTracksLoading = true;
+    drillPlaylistTracksError = null;
+    try {
+      drillPlaylistTracks = await getPlaylistTracks(id);
+    } catch (e) {
+      drillPlaylistTracksError = e instanceof Error ? e.message : String(e);
+    } finally {
+      drillPlaylistTracksLoading = false;
+    }
+  }
+
+  // ── On-demand similarity scan (uses lightweight /names endpoints) ──────────
+  async function ensureSimilarArtists() {
+    if (similarArtistsComputed) return;
+    try {
+      const pairs = await getArtistNames();
+      const ids = new Set<number>();
+      for (let i = 0; i < pairs.length; i++) {
+        for (let j = i + 1; j < pairs.length; j++) {
+          if (areSimilarArtistNames(pairs[i].name, pairs[j].name)) {
+            ids.add(pairs[i].id);
+            ids.add(pairs[j].id);
+          }
+        }
+      }
+      similarArtistIds = ids;
+      similarArtistsComputed = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  async function ensureSimilarAlbums() {
+    if (similarAlbumsComputed) return;
+    try {
+      const pairs = await getAlbumNames();
+      const ids = new Set<number>();
+      for (let i = 0; i < pairs.length; i++) {
+        for (let j = i + 1; j < pairs.length; j++) {
+          if (areSimilarAlbumNames(pairs[i].title, pairs[j].title)) {
+            ids.add(pairs[i].id);
+            ids.add(pairs[j].id);
+          }
+        }
+      }
+      similarAlbumIds = ids;
+      similarAlbumsComputed = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  // ── SWR tab orchestration (0ms when fresh, background refresh when stale) ──
+  function ensureTabLoaded(target: Tab = tab) {
+    void loadCounts();
+    const now = Date.now();
+    if (target === 'tracks') {
+      if (!tracksLoaded) void loadTracks({ reset: true });
+      else if (now - tracksFetchedAt > STALE_MS) void loadTracks({ reset: true, background: true });
+    } else if (target === 'albums') {
+      if (!albumsLoaded) void loadAlbums({ reset: true });
+      else if (now - albumsFetchedAt > STALE_MS) void loadAlbums({ reset: true, background: true });
+      if (drillAlbumId != null) void loadDrillAlbum(drillAlbumId);
+    } else if (target === 'artists') {
+      if (!artistsLoaded) void loadArtists({ reset: true });
+      else if (now - artistsFetchedAt > STALE_MS) void loadArtists({ reset: true, background: true });
+      if (drillArtistId != null) void loadDrillArtist(drillArtistId);
+      if (drillAlbumId != null) void loadDrillAlbum(drillAlbumId);
+    } else {
+      if (!playlistsLoaded) void loadPlaylists({ reset: true });
+      else if (now - playlistsFetchedAt > STALE_MS) void loadPlaylists({ reset: true, background: true });
+      if (drillPlaylistId != null && drillPlaylistTracks.length === 0 && !drillPlaylistTracksLoading) {
+        void loadDrillPlaylistTracks(drillPlaylistId);
+      }
+    }
+  }
+
+  function invalidateAll() {
+    tracksFetchedAt = 0;
+    albumsFetchedAt = 0;
+    artistsFetchedAt = 0;
+    playlistsFetchedAt = 0;
+    countsFetchedAt = 0;
+    similarArtistsComputed = false;
+    similarAlbumsComputed = false;
+  }
+
+  /**
+   * Non-destructive refresh: keeps existing lists & counts on screen while
+   * revalidating counts + the active tab in the background, and marks other
+   * tabs stale so they refresh lazily when visited.
+   */
+  async function loadAll(force = false) {
+    if (refreshing) return;
+    if (!force) {
+      ensureTabLoaded(tab);
+      return;
+    }
+    refreshing = true;
+    invalidateAll();
+    try {
+      const jobs: Promise<unknown>[] = [loadCounts(true)];
+      if (tab === 'tracks') jobs.push(loadTracks({ reset: true, background: true }));
+      else if (tab === 'albums') jobs.push(loadAlbums({ reset: true, background: true }));
+      else if (tab === 'artists') jobs.push(loadArtists({ reset: true, background: true }));
+      else jobs.push(loadPlaylists({ reset: true, background: true }));
+
+      if (drillArtistId != null) jobs.push(loadDrillArtist(drillArtistId, true));
+      if (drillAlbumId != null) jobs.push(loadDrillAlbum(drillAlbumId, true));
+      if (drillPlaylistId != null) jobs.push(loadDrillPlaylistTracks(drillPlaylistId));
+
+      await Promise.all(jobs);
+      lastRefreshed = new Date();
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function handleRefresh() {
+    void loadAll(true);
+  }
 
   // ── URL navigation ─────────────────────────────────────────────────────────
   function buildHash(t: Tab, artistId?: number, albumId?: number, playlistId?: number): string {
@@ -403,103 +820,124 @@ function createLibraryStore() {
     if (t === 'playlists') { if (playlistId) return `#playlists/${playlistId}`; return '#playlists'; }
     return '#tracks';
   }
+
   function navigate(t: Tab, artistId?: number, albumId?: number, playlistId?: number) {
     const h = buildHash(t, artistId, albumId, playlistId);
     if (location.hash !== h) history.pushState(null, '', h);
-    tab = t; drillArtistId = artistId ?? null; drillAlbumId = albumId ?? null;
-    drillPlaylistId = playlistId ?? null; editState = null;
+    tab = t;
+    drillArtistId = artistId ?? null;
+    drillAlbumId = albumId ?? null;
+    drillPlaylistId = playlistId ?? null;
+    editState = null;
+    ensureTabLoaded(t);
   }
+
   function applyHash() {
     editState = null;
     const raw = location.hash.replace('#', '');
-    if (!raw) { tab = 'albums'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null; return; }
+    if (!raw) {
+      tab = 'albums'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
+      ensureTabLoaded('albums');
+      return;
+    }
     const p = raw.split('/');
     const t = (['artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]) ?? 'albums';
-    if (t === 'tracks') { tab = 'tracks'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null; return; }
-    if (t === 'playlists') {
+    if (t === 'tracks') {
+      tab = 'tracks'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
+    } else if (t === 'playlists') {
       tab = 'playlists'; drillArtistId = null; drillAlbumId = null;
-      drillPlaylistId = p[1] ? (parseInt(p[1]) || null) : null; return;
+      drillPlaylistId = p[1] ? (parseInt(p[1]) || null) : null;
+    } else if (t === 'albums') {
+      tab = 'albums'; drillArtistId = null;
+      drillAlbumId = p[1] ? (parseInt(p[1]) || null) : null; drillPlaylistId = null;
+    } else {
+      tab = 'artists';
+      drillArtistId = p[1] ? (parseInt(p[1]) || null) : null;
+      drillAlbumId = (p[2] === 'album' && p[3]) ? (parseInt(p[3]) || null) : null;
+      drillPlaylistId = null;
     }
-    if (t === 'albums') { tab = 'albums'; drillArtistId = null; drillAlbumId = p[1] ? (parseInt(p[1]) || null) : null; drillPlaylistId = null; return; }
-    tab = 'artists';
-    drillArtistId = p[1] ? (parseInt(p[1]) || null) : null;
-    drillAlbumId = (p[2] === 'album' && p[3]) ? (parseInt(p[3]) || null) : null;
-    drillPlaylistId = null;
+    ensureTabLoaded(t);
   }
+
   function switchTab(t: Tab) { navigate(t); clearArtistSelection(); clearAlbumSelection(); }
   function clearDrill() { navigate(tab); }
 
-  function handleRefresh() {
-    clearDrill();
-    loadAll();
+  function drillIntoArtist(a: LibraryArtistDto) {
+    entityCache.upsertArtist(a);
+    navigate('artists', a.id);
   }
-
-  // Plain (non-reactive) in-flight flag. It must NOT be `$state`: `loadAll` runs
-  // inside Library's mount `$effect`, so reading a reactive flag here would make
-  // that effect depend on it and re-run every time it toggles - an infinite
-  // reload loop. A plain variable is invisible to the reactive graph.
-  let loadingAll = false;
-  async function loadAll() {
-    // Dedupe the double initial load: App.onMount and Library's mount effect
-    // both call this, and a second concurrent run would blank every list and
-    // refetch several MB of JSON for nothing.
-    if (loadingAll) return;
-    loadingAll = true;
-    refreshing = true;
-    tracksLoaded = false; albumsLoaded = false; artistsLoaded = false; playlistsLoaded = false;
-    tracks = []; albums = []; artists = []; playlists = [];
-    try {
-      await Promise.all([loadTracks(), loadAlbums(), loadArtists(), loadPlaylists()]);
-      lastRefreshed = new Date();
-    } finally {
-      refreshing = false;
-      loadingAll = false;
-    }
-  }
-
-  function drillIntoArtist(a: LibraryArtistDto) { navigate('artists', a.id); }
   function drillIntoAlbum(album: LibraryAlbumDto) {
+    entityCache.upsertAlbum(album);
     if (tab === 'albums') navigate('albums', undefined, album.id);
     else navigate('artists', drillArtistId ?? undefined, album.id);
   }
   function backToArtist() { if (drillArtistId) navigate('artists', drillArtistId); }
   function backToRoot() { navigate(tab); }
-
-  // ── Data loading ───────────────────────────────────────────────────────────
-  async function loadTracks() {
-    tracksLoading = true; tracksError = null;
-    try { tracks = await getTracks(); tracksLoaded = true; }
-    catch (e) { tracksError = e instanceof Error ? e.message : String(e); tracksLoaded = true; }
-    finally { tracksLoading = false; }
-  }
-  async function loadAlbums() {
-    albumsLoading = true; albumsError = null;
-    try { albums = await getAlbums(); albumsLoaded = true; }
-    catch (e) { albumsError = e instanceof Error ? e.message : String(e); albumsLoaded = true; }
-    finally { albumsLoading = false; }
-  }
-  async function loadArtists() {
-    artistsLoading = true; artistsError = null;
-    try { artists = await getArtists(); artistsLoaded = true; }
-    catch (e) { artistsError = e instanceof Error ? e.message : String(e); artistsLoaded = true; }
-    finally { artistsLoading = false; }
-  }
-  async function loadPlaylists() {
-    playlistsLoading = true; playlistsError = null;
-    try { playlists = await getPlaylists(); playlistsLoaded = true; }
-    catch (e) { playlistsError = e instanceof Error ? e.message : String(e); playlistsLoaded = true; }
-    finally { playlistsLoading = false; }
-  }
-  async function loadDrillPlaylistTracks(id: number) {
-    drillPlaylistTracksLoading = true; drillPlaylistTracksError = null;
-    try { drillPlaylistTracks = await getPlaylistTracks(id); }
-    catch (e) { drillPlaylistTracksError = e instanceof Error ? e.message : String(e); }
-    finally { drillPlaylistTracksLoading = false; }
-  }
   function drillIntoPlaylist(p: LibraryPlaylistDto) {
+    entityCache.upsertPlaylist(p);
     drillPlaylistTracks = [];
     navigate('playlists', undefined, undefined, p.id);
-    loadDrillPlaylistTracks(p.id);
+    void loadDrillPlaylistTracks(p.id);
+  }
+
+  // ── Search / Sort / Filter setters (trigger server queries cleanly) ────────
+  function setTrackSearch(v: string) {
+    trackSearch = v;
+    if (trackSearchTimer) clearTimeout(trackSearchTimer);
+    trackSearchTimer = setTimeout(() => { void loadTracks({ reset: true, background: true }); }, SEARCH_DEBOUNCE_MS);
+  }
+  function setTrackFilter(v: TrackFilter) {
+    if (trackFilter === v) return;
+    trackFilter = v;
+    void loadTracks({ reset: true, background: true });
+  }
+  function setTracksSortBy(v: TrackSortBy) {
+    if (tracksSortBy === v) return;
+    tracksSortBy = v;
+    void loadTracks({ reset: true, background: true });
+  }
+  function setTracksSortDir(v: SortDirection) {
+    if (tracksSortDir === v) return;
+    tracksSortDir = v;
+    void loadTracks({ reset: true, background: true });
+  }
+
+  function setAlbumSearch(v: string) {
+    albumSearch = v;
+    if (albumSearchTimer) clearTimeout(albumSearchTimer);
+    albumSearchTimer = setTimeout(() => { void loadAlbums({ reset: true, background: true }); }, SEARCH_DEBOUNCE_MS);
+  }
+  function setAlbumsSortBy(v: AlbumSortBy) {
+    if (albumsSortBy === v) return;
+    albumsSortBy = v;
+    void loadAlbums({ reset: true, background: true });
+  }
+  function setAlbumsSortDir(v: SortDirection) {
+    if (albumsSortDir === v) return;
+    albumsSortDir = v;
+    void loadAlbums({ reset: true, background: true });
+  }
+
+  function setArtistSearch(v: string) {
+    artistSearch = v;
+    if (artistSearchTimer) clearTimeout(artistSearchTimer);
+    artistSearchTimer = setTimeout(() => { void loadArtists({ reset: true, background: true }); }, SEARCH_DEBOUNCE_MS);
+  }
+  function setArtistsSortBy(v: ArtistSortBy) {
+    if (artistsSortBy === v) return;
+    artistsSortBy = v;
+    void loadArtists({ reset: true, background: true });
+  }
+  function setArtistsSortDir(v: SortDirection) {
+    if (artistsSortDir === v) return;
+    artistsSortDir = v;
+    void loadArtists({ reset: true, background: true });
+  }
+
+  function setPlaylistSearch(v: string) {
+    playlistSearch = v;
+    if (playlistSearchTimer) clearTimeout(playlistSearchTimer);
+    playlistSearchTimer = setTimeout(() => { void loadPlaylists({ reset: true, background: true }); }, SEARCH_DEBOUNCE_MS);
   }
 
   // ── Edit helpers ───────────────────────────────────────────────────────────
@@ -523,9 +961,9 @@ function createLibraryStore() {
   }
   function openEditForHovered() {
     if (!hoveredItem) return;
-    if (hoveredItem.type === 'track') { const t = tracks.find(x => x.id === hoveredItem!.id); if (t) startEditTrack(t); }
-    else if (hoveredItem.type === 'album') { const a = albums.find(x => x.id === hoveredItem!.id); if (a) startEditAlbum(a); }
-    else { const a = artists.find(x => x.id === hoveredItem!.id); if (a) startEditArtist(a); }
+    if (hoveredItem.type === 'track') { const t = entityCache.getTrack(hoveredItem.id); if (t) startEditTrack(t); }
+    else if (hoveredItem.type === 'album') { const a = entityCache.getAlbum(hoveredItem.id); if (a) startEditAlbum(a); }
+    else { const a = entityCache.getArtist(hoveredItem.id); if (a) startEditArtist(a); }
   }
   async function saveEdit() {
     if (!editState) return;
@@ -534,13 +972,13 @@ function createLibraryStore() {
     try {
       if (state.type === 'track') {
         const updated = await updateTrack(state.item.id, trackDraft);
-        tracks = tracks.map(t => t.id === state.item.id ? updated : t);
+        entityCache.upsertTrack(updated);
       } else if (state.type === 'album') {
         const updated = await updateAlbum(state.item.id, albumDraft);
-        albums = albums.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertAlbum(updated);
       } else {
         const updated = await updateArtist(state.item.id, artistDraft);
-        artists = artists.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertArtist(updated);
       }
       editState = null;
     } catch (err) {
@@ -548,8 +986,6 @@ function createLibraryStore() {
     } finally { editSaving = false; }
   }
 
-  // Ask the AI backend to clean the current draft's title/artists, then fill the
-  // form with the suggestion for the user to review and save. Non-destructive.
   async function aiCleanTrack() {
     if (!editState || editState.type !== 'track') return;
     aiCleaning = true;
@@ -567,7 +1003,7 @@ function createLibraryStore() {
     }
   }
 
-  // ── Image upload ──────────────────────────────────────────────────────────
+  // ── Image upload & thumbnail fetch ─────────────────────────────────────────
   async function uploadImage(file: File) {
     if (!editState) return;
     const state = editState;
@@ -576,19 +1012,19 @@ function createLibraryStore() {
       if (state.type === 'artist') {
         const { url } = await uploadArtistImage(state.item.id, file);
         const updated = { ...state.item, icon: url };
-        artists = artists.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertArtist(updated);
         editState = { type: 'artist', item: updated };
         artistDraft.icon = url;
       } else if (state.type === 'album') {
         const { url } = await uploadAlbumImage(state.item.id, file);
         const updated = { ...state.item, cover: url };
-        albums = albums.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertAlbum(updated);
         editState = { type: 'album', item: updated };
         albumDraft.cover = url;
       } else {
         const { url } = await uploadTrackImage(state.item.id, file);
         const updated = { ...state.item, cover: url };
-        tracks = tracks.map(t => t.id === state.item.id ? updated : t);
+        entityCache.upsertTrack(updated);
         editState = { type: 'track', item: updated };
         trackDraft.cover = url;
       }
@@ -599,12 +1035,6 @@ function createLibraryStore() {
     }
   }
 
-  /**
-   * Best-effort: ask the backend to resolve a thumbnail from the currently edited
-   * entity's existing references (Spotify, SoundCloud, YouTube Music) and persist it.
-   * Only supported for artists (icon) and albums (cover) — the button that triggers
-   * this is hidden for tracks in the edit modal.
-   */
   async function fetchThumbnailFromReferences() {
     if (!editState) return;
     const state = editState;
@@ -613,13 +1043,13 @@ function createLibraryStore() {
       if (state.type === 'artist') {
         const { url } = await fetchArtistIconFromReferences(state.item.id);
         const updated = { ...state.item, icon: url };
-        artists = artists.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertArtist(updated);
         editState = { type: 'artist', item: updated };
         artistDraft.icon = url;
       } else if (state.type === 'album') {
         const { url } = await fetchAlbumCoverFromReferences(state.item.id);
         const updated = { ...state.item, cover: url };
-        albums = albums.map(a => a.id === state.item.id ? updated : a);
+        entityCache.upsertAlbum(updated);
         editState = { type: 'album', item: updated };
         albumDraft.cover = url;
       }
@@ -630,18 +1060,13 @@ function createLibraryStore() {
     }
   }
 
-  /**
-   * Batch fetch: for each artist without an icon, try to resolve one from its
-   * existing references. Refreshes the artist list after completion.
-   */
   async function batchFetchArtistIconsAction() {
     batchFetchingArtists = true;
     batchFetchResult = null;
     try {
       const result = await batchFetchArtistIcons();
       batchFetchResult = result;
-      // Refresh artists list to reflect the batch updates
-      await loadArtists();
+      await loadArtists({ reset: true, background: true });
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
     } finally {
@@ -649,18 +1074,13 @@ function createLibraryStore() {
     }
   }
 
-  /**
-   * Batch fetch: for each album without a cover, try to resolve one from its
-   * existing references. Refreshes the album list after completion.
-   */
   async function batchFetchAlbumCoversAction() {
     batchFetchingAlbums = true;
     batchFetchResult = null;
     try {
       const result = await batchFetchAlbumCovers();
       batchFetchResult = result;
-      // Refresh albums list to reflect the batch updates
-      await loadAlbums();
+      await loadAlbums({ reset: true, background: true });
     } catch (err) {
       alert(err instanceof Error ? err.message : String(err));
     } finally {
@@ -668,75 +1088,85 @@ function createLibraryStore() {
     }
   }
 
-  // ── Delete handlers ────────────────────────────────────────────────────────
-  async function handleDeleteTrack(id: number) {
-    if (!confirm('Delete this track from the library?')) return;
-    try { await deleteTrack(id); tracks = tracks.filter(t => t.id !== id); }
-    catch (e) { alert(e instanceof Error ? e.message : String(e)); }
-  }
+  // ── Rating & Delete handlers ───────────────────────────────────────────────
   async function setRating(track: LibraryTrackDto, rating: TrackRating | null) {
     const prev = track.rating;
-    track.rating = rating; // optimistic; reactive on whichever list is showing
+    const updated = { ...track, rating };
+    entityCache.upsertTrack(updated);
+    // Optimistically adjust aggregate counts
+    if (prev === 'liked') counts.liked = Math.max(0, counts.liked - 1);
+    if (prev === 'disliked') counts.disliked = Math.max(0, counts.disliked - 1);
+    if (rating === 'liked') counts.liked += 1;
+    if (rating === 'disliked') counts.disliked += 1;
+
     if (rating === 'disliked') onTrackDisliked?.(track.id);
     try {
-      await setTrackRating(track.id, rating);
-      // A drilldown list holds a different object instance than the master list,
-      // so keep the master in sync too (Tracks + Liked pages read from it).
-      const master = tracks.find(t => t.id === track.id);
-      if (master && master !== track) master.rating = rating;
+      const serverTrack = await setTrackRating(track.id, rating);
+      entityCache.upsertTrack(serverTrack);
     } catch (e) {
-      track.rating = prev;
+      entityCache.upsertTrack({ ...track, rating: prev });
+      void loadCounts(true);
       alert(e instanceof Error ? e.message : String(e));
     }
   }
+
+  async function handleDeleteTrack(id: number) {
+    if (!confirm('Delete this track from the library?')) return;
+    try {
+      await deleteTrack(id);
+      entityCache.removeTrack(id);
+      trackIds = trackIds.filter((x) => x !== id);
+      drillArtistTrackIds = drillArtistTrackIds.filter((x) => x !== id);
+      drillAlbumTrackIds = drillAlbumTrackIds.filter((x) => x !== id);
+      tracksTotal = Math.max(0, tracksTotal - 1);
+      void loadCounts(true);
+    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+  }
+
   async function handleDeleteAlbum(id: number) {
     if (!confirm('Delete this album? Tracks will remain but lose their album association.')) return;
     try {
-      await deleteAlbum(id); albums = albums.filter(a => a.id !== id);
+      await deleteAlbum(id);
+      entityCache.removeAlbum(id);
+      albumIds = albumIds.filter((x) => x !== id);
+      drillArtistAlbumIds = drillArtistAlbumIds.filter((x) => x !== id);
+      albumsTotal = Math.max(0, albumsTotal - 1);
       if (drillAlbumId === id) navigate(tab, drillArtistId ?? undefined);
+      void loadCounts(true);
     } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
   }
+
   async function handleDeleteArtist(id: number) {
     if (!confirm('Delete this artist?')) return;
     try {
-      await deleteArtist(id); artists = artists.filter(a => a.id !== id);
+      await deleteArtist(id);
+      entityCache.removeArtist(id);
+      artistIds = artistIds.filter((x) => x !== id);
+      artistsTotal = Math.max(0, artistsTotal - 1);
       if (drillArtistId === id) navigate('artists');
+      void loadCounts(true);
     } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
   }
+
   async function handleDeletePlaylist(id: number) {
     if (!confirm('Delete this playlist?')) return;
     const deleteTracks = confirm(
       'Also delete the tracks that belong to this playlist?\n\n' +
       'OK → delete the playlist AND its tracks\n' +
-      'Cancel → delete only the playlist (tracks are kept)'
+      'Cancel → delete only the playlist (tracks are kept)',
     );
     try {
-      // If we need to remove tracks from local state but don't have them loaded yet,
-      // fetch the list before deleting so we know which IDs to purge.
-      let trackIdsToRemove: Set<number> = new Set();
-      if (deleteTracks) {
-        const source =
-          drillPlaylistId === id && drillPlaylistTracks.length > 0
-            ? drillPlaylistTracks
-            : await getPlaylistTracks(id);
-        trackIdsToRemove = new Set(source.map(t => t.id));
-      }
-
       await deletePlaylist(id, deleteTracks);
-      playlists = playlists.filter(p => p.id !== id);
-
-      if (deleteTracks && trackIdsToRemove.size > 0) {
-        tracks = tracks.filter(t => !trackIdsToRemove.has(t.id));
-      }
-
+      entityCache.removePlaylist(id);
+      playlistIds = playlistIds.filter((x) => x !== id);
+      playlistsTotal = Math.max(0, playlistsTotal - 1);
       if (drillPlaylistId === id) navigate('playlists');
-      
-      // Refresh all data after deletion
-      loadAll();
+      if (deleteTracks) invalidateAll();
+      void loadCounts(true);
     } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
   }
 
-  // ── Artist selection helpers ───────────────────────────────────────────────
+  // ── Artist selection / merge ───────────────────────────────────────────────
   function toggleArtistSelection(id: number) {
     const next = new Set(selectedArtistIds);
     if (next.has(id)) next.delete(id);
@@ -751,22 +1181,23 @@ function createLibraryStore() {
   function startMergePicking() {
     if (selectedArtistIds.size >= 2) mergePicking = true;
   }
-  function cancelMergePicking() {
-    mergePicking = false;
-  }
+  function cancelMergePicking() { mergePicking = false; }
   async function pickMergeTarget(targetId: number) {
     if (!mergePicking || !selectedArtistIds.has(targetId)) return;
     const sourceIds = [...selectedArtistIds].filter(id => id !== targetId);
-    const targetName = artists.find(a => a.id === targetId)?.name ?? String(targetId);
-    const sourceNames = sourceIds.map(id => artists.find(a => a.id === id)?.name ?? String(id)).join(', ');
+    const targetName = entityCache.getArtist(targetId)?.name ?? String(targetId);
+    const sourceNames = sourceIds.map(id => entityCache.getArtist(id)?.name ?? String(id)).join(', ');
     if (!confirm(`Merge "${sourceNames}" into "${targetName}"?\n\nThis cannot be undone.`)) return;
     mergeSaving = true;
     try {
       const updated = await mergeArtists(sourceIds, targetId);
-      artists = artists
-        .filter(a => !sourceIds.includes(a.id))
-        .map(a => a.id === updated.id ? updated : a);
+      for (const sid of sourceIds) entityCache.removeArtist(sid);
+      entityCache.upsertArtist(updated);
+      artistIds = artistIds.filter((id) => !sourceIds.includes(id));
+      artistsTotal = Math.max(0, artistsTotal - sourceIds.length);
+      similarArtistsComputed = false;
       clearArtistSelection();
+      void loadCounts(true);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {
@@ -774,7 +1205,7 @@ function createLibraryStore() {
     }
   }
 
-  // ── Album selection helpers ────────────────────────────────────────────────
+  // ── Album selection / merge ────────────────────────────────────────────────
   function toggleAlbumSelection(id: number) {
     const next = new Set(selectedAlbumIds);
     if (next.has(id)) next.delete(id);
@@ -789,22 +1220,23 @@ function createLibraryStore() {
   function startAlbumMergePicking() {
     if (selectedAlbumIds.size >= 2) albumMergePicking = true;
   }
-  function cancelAlbumMergePicking() {
-    albumMergePicking = false;
-  }
+  function cancelAlbumMergePicking() { albumMergePicking = false; }
   async function pickAlbumMergeTarget(targetId: number) {
     if (!albumMergePicking || !selectedAlbumIds.has(targetId)) return;
     const sourceIds = [...selectedAlbumIds].filter(id => id !== targetId);
-    const targetTitle = albums.find(a => a.id === targetId)?.title ?? String(targetId);
-    const sourceTitles = sourceIds.map(id => albums.find(a => a.id === id)?.title ?? String(id)).join(', ');
+    const targetTitle = entityCache.getAlbum(targetId)?.title ?? String(targetId);
+    const sourceTitles = sourceIds.map(id => entityCache.getAlbum(id)?.title ?? String(id)).join(', ');
     if (!confirm(`Merge "${sourceTitles}" into "${targetTitle}"?\n\nThis cannot be undone.`)) return;
     albumMergeSaving = true;
     try {
       const updated = await mergeAlbums(sourceIds, targetId);
-      albums = albums
-        .filter(a => !sourceIds.includes(a.id))
-        .map(a => a.id === updated.id ? updated : a);
+      for (const sid of sourceIds) entityCache.removeAlbum(sid);
+      entityCache.upsertAlbum(updated);
+      albumIds = albumIds.filter((id) => !sourceIds.includes(id));
+      albumsTotal = Math.max(0, albumsTotal - sourceIds.length);
+      similarAlbumsComputed = false;
       clearAlbumSelection();
+      void loadCounts(true);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {
@@ -812,7 +1244,7 @@ function createLibraryStore() {
     }
   }
 
-  // ── Reference helpers ─────────────────────────────────────────────────────
+  // ── Reference helpers ──────────────────────────────────────────────────────
   async function addReference(
     entity: 'tracks' | 'albums' | 'artists',
     id: number,
@@ -829,12 +1261,12 @@ function createLibraryStore() {
   ): Promise<void> {
     if (ref.id == null) return;
     await deleteEntityReference(entity, entityId, ref.id);
-    const updatedRefs = (entity === 'tracks'
-      ? tracks.find(t => t.id === entityId)?.references
+    const existing = entity === 'tracks'
+      ? entityCache.getTrack(entityId)?.references
       : entity === 'albums'
-        ? albums.find(a => a.id === entityId)?.references
-        : artists.find(a => a.id === entityId)?.references
-    )?.filter(r => r.id !== ref.id) ?? [];
+        ? entityCache.getAlbum(entityId)?.references
+        : entityCache.getArtist(entityId)?.references;
+    const updatedRefs = (existing ?? []).filter((r) => r.id !== ref.id);
     _applyRefUpdate(entity, entityId, updatedRefs);
   }
 
@@ -844,17 +1276,20 @@ function createLibraryStore() {
     refs: ReferenceDto[],
   ): void {
     if (entity === 'tracks') {
-      tracks = tracks.map(t => t.id === id ? { ...t, references: refs } : t);
+      const cur = entityCache.getTrack(id);
+      if (cur) entityCache.upsertTrack({ ...cur, references: refs });
       if (editState?.type === 'track' && editState.item.id === id) {
         editState = { ...editState, item: { ...editState.item, references: refs } };
       }
     } else if (entity === 'albums') {
-      albums = albums.map(a => a.id === id ? { ...a, references: refs } : a);
+      const cur = entityCache.getAlbum(id);
+      if (cur) entityCache.upsertAlbum({ ...cur, references: refs });
       if (editState?.type === 'album' && editState.item.id === id) {
         editState = { ...editState, item: { ...editState.item, references: refs } };
       }
     } else {
-      artists = artists.map(a => a.id === id ? { ...a, references: refs } : a);
+      const cur = entityCache.getArtist(id);
+      if (cur) entityCache.upsertArtist({ ...cur, references: refs });
       if (editState?.type === 'artist' && editState.item.id === id) {
         editState = { ...editState, item: { ...editState.item, references: refs } };
       }
@@ -871,6 +1306,9 @@ function createLibraryStore() {
   function isRemote(url: string | null | undefined): boolean {
     return url != null && (url.startsWith('http://') || url.startsWith('https://'));
   }
+  function getCachedTrack(id: number): LibraryTrackDto | undefined {
+    return entityCache.getTrack(id);
+  }
 
   // ── Public API ─────────────────────────────────────────────────────────────
   return {
@@ -879,31 +1317,50 @@ function createLibraryStore() {
     get albumsView() { return albumsView; }, set albumsView(v: ViewMode) { albumsView = v; },
     get artistsView() { return artistsView; }, set artistsView(v: ViewMode) { artistsView = v; },
 
-    get artistsSortBy() { return artistsSortBy; }, set artistsSortBy(v: ArtistSortBy) { artistsSortBy = v; },
-    get artistsSortDir() { return artistsSortDir; }, set artistsSortDir(v: SortDirection) { artistsSortDir = v; },
-    get albumsSortBy() { return albumsSortBy; }, set albumsSortBy(v: AlbumSortBy) { albumsSortBy = v; },
-    get albumsSortDir() { return albumsSortDir; }, set albumsSortDir(v: SortDirection) { albumsSortDir = v; },
-    get tracksSortBy() { return tracksSortBy; }, set tracksSortBy(v: TrackSortBy) { tracksSortBy = v; },
-    get tracksSortDir() { return tracksSortDir; }, set tracksSortDir(v: SortDirection) { tracksSortDir = v; },
+    get counts() { return counts; },
+    get countsLoaded() { return countsLoaded; },
 
-    get tracks() { return tracks; }, set tracks(v: LibraryTrackDto[]) { tracks = v; },
+    get artistsSortBy() { return artistsSortBy; }, set artistsSortBy(v: ArtistSortBy) { setArtistsSortBy(v); },
+    get artistsSortDir() { return artistsSortDir; }, set artistsSortDir(v: SortDirection) { setArtistsSortDir(v); },
+    get albumsSortBy() { return albumsSortBy; }, set albumsSortBy(v: AlbumSortBy) { setAlbumsSortBy(v); },
+    get albumsSortDir() { return albumsSortDir; }, set albumsSortDir(v: SortDirection) { setAlbumsSortDir(v); },
+    get tracksSortBy() { return tracksSortBy; }, set tracksSortBy(v: TrackSortBy) { setTracksSortBy(v); },
+    get tracksSortDir() { return tracksSortDir; }, set tracksSortDir(v: SortDirection) { setTracksSortDir(v); },
+
+    get tracks() { return tracks; },
+    get tracksTotal() { return tracksTotal; },
+    get tracksHasMore() { return tracksHasMore; },
     get tracksLoaded() { return tracksLoaded; },
     get tracksLoading() { return tracksLoading; },
+    get tracksLoadingMore() { return tracksLoadingMore; },
+    get tracksRevalidating() { return tracksRevalidating; },
     get tracksError() { return tracksError; },
 
-    get albums() { return albums; }, set albums(v: LibraryAlbumDto[]) { albums = v; },
+    get albums() { return albums; },
+    get albumsTotal() { return albumsTotal; },
+    get albumsHasMore() { return albumsHasMore; },
     get albumsLoaded() { return albumsLoaded; },
     get albumsLoading() { return albumsLoading; },
+    get albumsLoadingMore() { return albumsLoadingMore; },
+    get albumsRevalidating() { return albumsRevalidating; },
     get albumsError() { return albumsError; },
 
-    get artists() { return artists; }, set artists(v: LibraryArtistDto[]) { artists = v; },
+    get artists() { return artists; },
+    get artistsTotal() { return artistsTotal; },
+    get artistsHasMore() { return artistsHasMore; },
     get artistsLoaded() { return artistsLoaded; },
     get artistsLoading() { return artistsLoading; },
+    get artistsLoadingMore() { return artistsLoadingMore; },
+    get artistsRevalidating() { return artistsRevalidating; },
     get artistsError() { return artistsError; },
 
-    get playlists() { return playlists; }, set playlists(v: LibraryPlaylistDto[]) { playlists = v; },
+    get playlists() { return playlists; },
+    get playlistsTotal() { return playlistsTotal; },
+    get playlistsHasMore() { return playlistsHasMore; },
     get playlistsLoaded() { return playlistsLoaded; },
     get playlistsLoading() { return playlistsLoading; },
+    get playlistsLoadingMore() { return playlistsLoadingMore; },
+    get playlistsRevalidating() { return playlistsRevalidating; },
     get playlistsError() { return playlistsError; },
 
     get drillPlaylistId() { return drillPlaylistId; },
@@ -911,12 +1368,14 @@ function createLibraryStore() {
     get drillPlaylistTracks() { return drillPlaylistTracks; },
     get drillPlaylistTracksLoading() { return drillPlaylistTracksLoading; },
     get drillPlaylistTracksError() { return drillPlaylistTracksError; },
+    get drillArtistLoading() { return drillArtistLoading; },
+    get drillAlbumLoading() { return drillAlbumLoading; },
 
-    get trackSearch() { return trackSearch; }, set trackSearch(v: string) { trackSearch = v; },
-    get trackFilter() { return trackFilter; }, set trackFilter(v: TrackFilter) { trackFilter = v; },
-    get albumSearch() { return albumSearch; }, set albumSearch(v: string) { albumSearch = v; },
-    get artistSearch() { return artistSearch; }, set artistSearch(v: string) { artistSearch = v; },
-    get playlistSearch() { return playlistSearch; }, set playlistSearch(v: string) { playlistSearch = v; },
+    get trackSearch() { return trackSearch; }, set trackSearch(v: string) { setTrackSearch(v); },
+    get trackFilter() { return trackFilter; }, set trackFilter(v: TrackFilter) { setTrackFilter(v); },
+    get albumSearch() { return albumSearch; }, set albumSearch(v: string) { setAlbumSearch(v); },
+    get artistSearch() { return artistSearch; }, set artistSearch(v: string) { setArtistSearch(v); },
+    get playlistSearch() { return playlistSearch; }, set playlistSearch(v: string) { setPlaylistSearch(v); },
 
     get drillArtistId() { return drillArtistId; },
     get drillAlbumId() { return drillAlbumId; },
@@ -955,19 +1414,34 @@ function createLibraryStore() {
     get selectedArtistIds() { return selectedArtistIds; },
     get mergePicking() { return mergePicking; },
     get mergeSaving() { return mergeSaving; },
-    get similarFilterActive() { return similarFilterActive; }, set similarFilterActive(v: boolean) { similarFilterActive = v; },
+    get similarFilterActive() { return similarFilterActive; },
+    set similarFilterActive(v: boolean) {
+      similarFilterActive = v;
+      if (v) void ensureSimilarArtists();
+    },
     get similarArtistIds() { return similarArtistIds; },
 
     get selectedAlbumIds() { return selectedAlbumIds; },
     get albumMergePicking() { return albumMergePicking; },
     get albumMergeSaving() { return albumMergeSaving; },
-    get albumSimilarFilterActive() { return albumSimilarFilterActive; }, set albumSimilarFilterActive(v: boolean) { albumSimilarFilterActive = v; },
+    get albumSimilarFilterActive() { return albumSimilarFilterActive; },
+    set albumSimilarFilterActive(v: boolean) {
+      albumSimilarFilterActive = v;
+      if (v) void ensureSimilarAlbums();
+    },
     get similarAlbumIds() { return similarAlbumIds; },
 
+    get refreshing() { return refreshing; },
+    get lastRefreshed() { return lastRefreshed; },
+
     navigate, applyHash, switchTab, clearDrill, handleRefresh, loadAll,
+    ensureTabLoaded, invalidateAll, loadCounts,
     drillIntoArtist, drillIntoAlbum, backToArtist, backToRoot,
     drillIntoPlaylist,
-    loadTracks, loadAlbums, loadArtists, loadPlaylists,
+    loadTracks, loadMoreTracks,
+    loadAlbums, loadMoreAlbums,
+    loadArtists, loadMoreArtists,
+    loadPlaylists, loadMorePlaylists,
     startEditTrack, startEditAlbum, startEditArtist,
     openEditForHovered, saveEdit, uploadImage, fetchThumbnailFromReferences,
     aiCleanTrack,
@@ -975,11 +1449,8 @@ function createLibraryStore() {
     handleDeleteTrack, handleDeleteAlbum, handleDeleteArtist, handleDeletePlaylist,
     toggleArtistSelection, clearArtistSelection, startMergePicking, cancelMergePicking, pickMergeTarget,
     toggleAlbumSelection, clearAlbumSelection, startAlbumMergePicking, cancelAlbumMergePicking, pickAlbumMergeTarget,
-    fmtDuration, isRemote,
+    fmtDuration, isRemote, getCachedTrack,
     addReference, deleteReference,
-
-    get refreshing() { return refreshing; },
-    get lastRefreshed() { return lastRefreshed; },
   };
 }
 

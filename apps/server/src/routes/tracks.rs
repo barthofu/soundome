@@ -319,10 +319,13 @@ pub async fn get_all(
     } else {
         SortDir::Asc
     };
-    let needs_validation = match filter.as_deref() {
-        Some("ok") => Some(false),
-        Some("pending") => Some(true),
-        _ => None,
+    let (needs_validation, rating, lossless_only) = match filter.as_deref() {
+        Some("ok") => (Some(false), None, false),
+        Some("pending") => (Some(true), None, false),
+        Some("liked") => (Some(false), Some(Rating::Liked), false),
+        Some("disliked") => (None, Some(Rating::Disliked), false),
+        Some("lossless") => (Some(false), None, true),
+        _ => (None, None, false),
     };
     let page = resolve_page(page);
     let page_size = resolve_page_size(page_size);
@@ -333,6 +336,8 @@ pub async fn get_all(
         sort_by,
         sort_dir,
         needs_validation,
+        rating,
+        lossless_only,
     };
 
     db.run(

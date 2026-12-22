@@ -177,9 +177,28 @@ export async function cancelTask(id: number): Promise<TaskDto> {
   return res.json();
 }
 
+export interface LibraryCountsDto {
+  tracks: number;
+  tracks_finalized: number;
+  needs_validation: number;
+  albums: number;
+  artists: number;
+  playlists: number;
+  liked: number;
+  disliked: number;
+}
+
+export async function getLibraryCounts(signal?: AbortSignal): Promise<LibraryCountsDto> {
+  const res = await fetch(`${BASE}/library/counts`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch library counts: ${res.statusText}`);
+  return res.json();
+}
+
 export async function getActiveTasksCount(): Promise<number> {
-  const tasks = await getTasks();
-  return tasks.filter((t) => t.status === 'Pending' || t.status === 'Running').length;
+  const res = await fetch(`${BASE}/tasks/active-count`);
+  if (!res.ok) throw new Error(`Failed to fetch active tasks count: ${res.statusText}`);
+  const data: { count: number } = await res.json();
+  return data.count;
 }
 
 // ================================================================================================
@@ -192,7 +211,8 @@ export interface TrackListParams {
   q?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
-  filter?: 'all' | 'ok' | 'pending';
+  filter?: 'all' | 'ok' | 'pending' | 'liked' | 'disliked' | 'lossless';
+  signal?: AbortSignal;
 }
 
 export async function getTracksPage(params: TrackListParams = {}): Promise<PageResult<LibraryTrackDto>> {
@@ -204,7 +224,7 @@ export async function getTracksPage(params: TrackListParams = {}): Promise<PageR
     sort_dir: params.sortDir,
     filter: params.filter,
   });
-  const res = await fetch(`${BASE}/tracks${qs}`);
+  const res = await fetch(`${BASE}/tracks${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch tracks: ${res.statusText}`);
   return res.json();
 }
@@ -283,6 +303,7 @@ export interface AlbumListParams {
   q?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
+  signal?: AbortSignal;
 }
 
 export async function getAlbumsPage(params: AlbumListParams = {}): Promise<PageResult<LibraryAlbumDto>> {
@@ -293,8 +314,14 @@ export async function getAlbumsPage(params: AlbumListParams = {}): Promise<PageR
     sort_by: params.sortBy,
     sort_dir: params.sortDir,
   });
-  const res = await fetch(`${BASE}/albums${qs}`);
+  const res = await fetch(`${BASE}/albums${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch albums: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getAlbum(id: number, signal?: AbortSignal): Promise<LibraryAlbumDto> {
+  const res = await fetch(`${BASE}/albums/${id}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch album ${id}: ${res.statusText}`);
   return res.json();
 }
 
@@ -361,6 +388,7 @@ export interface ArtistListParams {
   q?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
+  signal?: AbortSignal;
 }
 
 export async function getArtistsPage(params: ArtistListParams = {}): Promise<PageResult<LibraryArtistDto>> {
@@ -371,8 +399,14 @@ export async function getArtistsPage(params: ArtistListParams = {}): Promise<Pag
     sort_by: params.sortBy,
     sort_dir: params.sortDir,
   });
-  const res = await fetch(`${BASE}/artists${qs}`);
+  const res = await fetch(`${BASE}/artists${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch artists: ${res.statusText}`);
+  return res.json();
+}
+
+export async function getArtist(id: number, signal?: AbortSignal): Promise<LibraryArtistDto> {
+  const res = await fetch(`${BASE}/artists/${id}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch artist ${id}: ${res.statusText}`);
   return res.json();
 }
 
@@ -532,14 +566,14 @@ export async function batchFetchAlbumCovers(): Promise<BatchThumbnailResult> {
 // ================================================================================================
 
 export async function getPlaylistsPage(
-  params: { page?: number; pageSize?: number; q?: string } = {},
+  params: { page?: number; pageSize?: number; q?: string; signal?: AbortSignal } = {},
 ): Promise<PageResult<LibraryPlaylistDto>> {
   const qs = buildQuery({
     page: params.page,
     page_size: params.pageSize,
     q: params.q,
   });
-  const res = await fetch(`${BASE}/playlists${qs}`);
+  const res = await fetch(`${BASE}/playlists${qs}`, { signal: params.signal });
   if (!res.ok) throw new Error(`Failed to fetch playlists: ${res.statusText}`);
   return res.json();
 }
