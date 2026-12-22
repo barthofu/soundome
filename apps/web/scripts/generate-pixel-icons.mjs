@@ -16,9 +16,9 @@ const ICONS = [
   'chevron-up', 'circle-info', 'circle-question', 'clock', 'close', 'cloud', 'copy', 'database',
   'download', 'external-link', 'eye', 'eye-off', 'file', 'filter', 'flag', 'folder', 'gear',
   'grid-2x2-2', 'headphone', 'heart', 'home', 'hourglass', 'image', 'keyboard', 'library', 'link',
-  'list-box', 'loader', 'lock', 'menu', 'mic', 'minus', 'more-horizontal', 'music',
+  'list-box', 'loader', 'lock', 'menu', 'mic', 'minus', 'moon', 'more-horizontal', 'music',
   'pencil', 'plug', 'plus', 'radio', 'redo', 'refresh', 'reload', 'save', 'search',
-  'server', 'shuffle', 'sliders-vertical', 'sort-vertical', 'sparkles', 'square-alert',
+  'server', 'shuffle', 'sliders-vertical', 'sort-vertical', 'sparkles', 'square-alert', 'sun',
   'thumbs-down', 'thumbs-up', 'trash', 'undo', 'unlink', 'upload', 'user', 'users', 'volume-1',
   'volume-2', 'volume-3', 'volume-x', 'warning-diamond', 'youtube',
 ]

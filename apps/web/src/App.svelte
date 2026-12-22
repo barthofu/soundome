@@ -19,7 +19,7 @@
   import BrandMark from './lib/BrandMark.svelte';
   import PixelCover from './lib/PixelCover.svelte';
   import { observeViewport } from './lib/viewport';
-  import { observeTheme } from './lib/theme.svelte';
+  import { observeTheme, theme, cycleTheme } from './lib/theme.svelte';
   import { installHaptics } from './lib/haptics';
   import { runNavigation } from './lib/navigation-motion';
   import {
@@ -184,6 +184,13 @@
     { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.tracks.length },
     { id: 'playlists', label: 'Playlists', icon: 'bulletlist', count: () => lib.playlists.length },
   ];
+
+  const themeIcon = $derived(
+    theme.preference === 'light' ? 'sun' : theme.preference === 'dark' ? 'moon' : 'clock',
+  );
+  const themeLabel = $derived(
+    theme.preference === 'light' ? 'Light' : theme.preference === 'dark' ? 'Dark' : 'Auto',
+  );
 </script>
 
 <div class="app-shell">
@@ -263,6 +270,16 @@
           {/if}
         </button>
       {/each}
+      <button
+        class="nav-item"
+        onclick={cycleTheme}
+        aria-label="Theme: {themeLabel} (click to switch)"
+        title="Switch theme (Auto / Light / Dark)"
+      >
+        <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>
+        <span class="nav-text">Theme</span>
+        <span class="side-count">{themeLabel}</span>
+      </button>
       <button class="nav-item" onclick={() => (helpOpen = true)}>
         <i class="pxi pxi-circle-question" aria-hidden="true"></i>
         <span class="nav-text">Help</span>
@@ -351,6 +368,14 @@
     </button>
     <button class="more-item" onclick={() => { navigate('tools'); moreOpen = false; }}>
       <i class="pxi pxi-gear" aria-hidden="true"></i>Tools
+    </button>
+    <button
+      class="more-item"
+      onclick={cycleTheme}
+      aria-label="Theme: {themeLabel} (tap to switch)"
+    >
+      <i class="pxi pxi-{themeIcon}" aria-hidden="true"></i>Theme
+      <span class="more-value">{themeLabel}</span>
     </button>
     <button class="more-item" onclick={() => { helpOpen = true; moreOpen = false; }}>
       <i class="pxi pxi-circle-question" aria-hidden="true"></i>Help
@@ -665,6 +690,12 @@
   .more-item .pxi { font-size: 24px; color: var(--muted-2); }
   .more-item:active { background: var(--surface); }
   .more-item .badge { margin-left: auto; }
+  .more-value {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--muted-2);
+  }
 
   @media (prefers-reduced-motion: reduce) {
     .more-sheet[open] { animation: none; }
