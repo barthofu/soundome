@@ -85,6 +85,8 @@ struct SpTrack {
     id: Option<String>,
     #[serde(default)]
     external_urls: HashMap<String, String>,
+    #[serde(default)]
+    external_ids: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +194,28 @@ fn map_album(album: &SpAlbum) -> Album {
 /// track listing (those omit their own `album` field).
 fn map_track(track: &SpTrack, album_context: Option<&SpAlbum>, track_ref: ReferenceType) -> Track {
     let album = track.album.as_ref().or(album_context);
+    let mut references = vec![spotify_ref(
+        track_ref,
+        track.id.clone(),
+        &track.external_urls,
+    )];
+
+    if let Some(isrc) = track.external_ids.get("isrc") {
+        let normalized = isrc.trim().replace('-', "").to_uppercase();
+        if normalized.len() == 12 {
+            references.push(Reference {
+                id: None,
+                ref_type: ReferenceType::Metadata,
+                platform: Platform::Unknown,
+                external_id: Some(normalized.clone()),
+                external_url: Some(format!(
+                    "{}{}",
+                    shared::models::track::ISRC_PREFIX,
+                    normalized
+                )),
+            });
+        }
+    }
 
     Track {
         id: None,
@@ -209,11 +233,7 @@ fn map_track(track: &SpTrack, album_context: Option<&SpAlbum>, track_ref: Refere
         label: None,
         date: album.and_then(|a| a.release_date.clone()),
         cover: album.and_then(|a| a.images.first().map(|image| image.url.clone())),
-        references: vec![spotify_ref(
-            track_ref,
-            track.id.clone(),
-            &track.external_urls,
-        )],
+        references,
     }
 }
 

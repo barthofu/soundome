@@ -86,32 +86,192 @@ pub async fn get_best_match_from_track_for_ingest(track: &Track) -> Match<Track>
     run_providers(track, &build_providers_from_list(&order)).await
 }
 
+/// Minimum score for each partial candidate to qualify for cross-provider consensus.
+const CONSENSUS_PARTIAL_MIN_SCORE: f64 = 0.72;
+/// Minimum agreement score between two independent providers to promote a consensus match.
+const CONSENSUS_AGREEMENT_THRESHOLD: f64 = 0.85;
+
+/// Returns `true` when an enriched track still has missing complementary fields
+/// that another enabled provider might supply.
+fn needs_complementary_enrichment(track: &Track) -> bool {
+    track.cover.is_none()
+        || track.genre.is_none()
+        || track.track_number.is_none()
+        || track.disc_number.is_none()
+        || track.label.is_none()
+        || track.artists.iter().any(|a| a.icon.is_none())
+}
+
+/// Fill only missing (`None`) metadata fields and durable `Metadata` references
+/// on `primary` from a corroborating `secondary` provider result, without
+/// overwriting `primary`'s authoritative title, artists, or existing values.
+fn merge_complementary_fields(primary: &mut Track, secondary: &Track) {
+    if primary.cover.is_none() {
+        primary.cover = secondary.cover.clone();
+    }
+    if primary.genre.is_none() {
+        primary.genre = secondary.genre.clone();
+    }
+    if primary.date.is_none() {
+        primary.date = secondary.date.clone();
+    }
+    if primary.duration.is_none() {
+        primary.duration = secondary.duration;
+    }
+    if primary.track_number.is_none() {
+        primary.track_number = secondary.track_number;
+    }
+    if primary.disc_number.is_none() {
+        primary.disc_number = secondary.disc_number;
+    }
+    if primary.label.is_none() {
+        primary.label = secondary.label.clone();
+    }
+
+    if let (Some(p_album), Some(s_album)) = (&mut primary.album, &secondary.album) {
+        if p_album.compare(s_album) > 0.8 {
+            if p_album.cover.is_none() {
+                p_album.cover = s_album.cover.clone();
+            }
+            if p_album.date.is_none() {
+                p_album.date = s_album.date.clone();
+            }
+        }
+    } else if primary.album.is_none() {
+        primary.album = secondary.album.clone();
+    }
+
+    for p_artist in &mut primary.artists {
+        if p_artist.icon.is_some() {
+            continue;
+        }
+        if let Some(s_artist) = secondary.artists.iter().find(|a| a.compare(p_artist) > 0.8) {
+            if let Some(icon) = &s_artist.icon {
+                p_artist.icon = Some(icon.clone());
+            }
+        }
+    }
+
+    primary.transpose_refs(secondary);
+}
+
 async fn run_providers(track: &Track, providers: &[MetadataProvider]) -> Match<Track> {
     if providers.is_empty() {
         tracing::warn!("No tagger metadata providers enabled in config");
         return Match::None;
     }
 
-    let mut best_partial: Option<Track> = None;
+    let mut exact_match: Option<(usize, Track)> = None;
+    let mut partials: Vec<(usize, f64, Track)> = Vec::new();
 
-    for provider in providers {
+    // Fast-path: deterministic ISRC lookup on MusicBrainz when the source track carries one.
+    if let Some(isrc) = track.get_isrc() {
+        if let Some((idx, MetadataProvider::MusicBrainz(mb))) = providers
+            .iter()
+            .enumerate()
+            .find(|(_, p)| matches!(p, MetadataProvider::MusicBrainz(_)))
+        {
+            match mb.get_best_match_by_isrc(&isrc, track).await {
+                Match::Exact(t) => {
+                    exact_match = Some((idx, t));
+                }
+                Match::Partial(t) => {
+                    let score = track.compare(&t);
+                    partials.push((idx, score, t));
+                }
+                Match::None => {}
+            }
+        }
+    }
+
+    for (idx, provider) in providers.iter().enumerate() {
+        // If we already have an exact match from this provider (via ISRC), skip re-querying it.
+        if exact_match.as_ref().is_some_and(|(i, _)| *i == idx) {
+            continue;
+        }
+
+        // If we already have an exact match AND all complementary fields are filled, stop early.
+        if let Some((_, ref exact)) = exact_match {
+            if !needs_complementary_enrichment(exact) {
+                break;
+            }
+        }
+
         match provider.get_best_match_from_track(track).await {
             Match::Exact(t) => {
-                return Match::Exact(t);
+                if let Some((_, ref mut exact)) = exact_match {
+                    if exact.compare(&t) > 0.8 {
+                        merge_complementary_fields(exact, &t);
+                    }
+                } else {
+                    exact_match = Some((idx, t));
+                }
             }
             Match::Partial(t) => {
-                if best_partial.is_none() {
-                    best_partial = Some(t);
+                if let Some((_, ref mut exact)) = exact_match {
+                    if exact.compare(&t) > 0.8 {
+                        merge_complementary_fields(exact, &t);
+                    }
+                } else {
+                    let score = track.compare(&t);
+                    partials.push((idx, score, t));
                 }
             }
             Match::None => {}
         }
     }
 
-    match best_partial {
-        Some(t) => Match::Partial(t),
-        None => Match::None,
+    if let Some((_, mut exact)) = exact_match {
+        // Also merge any earlier partial from another provider if it agrees with the exact match.
+        for (_, _, partial) in &partials {
+            if exact.compare(partial) > 0.8 {
+                merge_complementary_fields(&mut exact, partial);
+            }
+        }
+        return Match::Exact(exact);
     }
+
+    // Cross-provider consensus: if two independent providers return strong partials
+    // that agree closely with each other (and have no version conflict with the source),
+    // merge them and promote to Match::Exact.
+    if partials.len() >= 2 {
+        partials.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for i in 0..partials.len() {
+            let (idx_a, score_a, ref cand_a) = partials[i];
+            if score_a < CONSENSUS_PARTIAL_MIN_SCORE
+                || shared::models::track::version_qualifiers_conflict(&track.title, &cand_a.title)
+            {
+                continue;
+            }
+            for (idx_b, score_b, ref cand_b) in partials.iter().skip(i + 1) {
+                if *idx_b == idx_a || *score_b < CONSENSUS_PARTIAL_MIN_SCORE {
+                    continue;
+                }
+                if shared::models::track::version_qualifiers_conflict(&track.title, &cand_b.title) {
+                    continue;
+                }
+                let agreement = cand_a.compare(cand_b);
+                if agreement > CONSENSUS_AGREEMENT_THRESHOLD {
+                    tracing::info!(
+                        "Cross-provider consensus promoted '{}' to Exact (scores={:.2}/{:.2}, agreement={:.2})",
+                        track.title,
+                        score_a,
+                        score_b,
+                        agreement
+                    );
+                    let mut merged = cand_a.clone();
+                    merge_complementary_fields(&mut merged, cand_b);
+                    return Match::Exact(merged);
+                }
+            }
+        }
+    }
+
+    // Otherwise return the highest-scoring Partial across all providers.
+    partials
+        .into_iter()
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map_or(Match::None, |(_, _, t)| Match::Partial(t))
 }
 
 /// Query all enabled metadata providers and return all candidates with their scores.

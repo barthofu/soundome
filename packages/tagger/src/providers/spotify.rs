@@ -90,7 +90,8 @@ impl TagProvider for Spotify {
             .filter(|(score, _)| *score > 0.0)
             .max_by(|(a, _), (b, _)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
             .map_or(Match::None, |(best_score, best_track)| {
-                if best_score > Self::EXACT_MATCH_THRESHOLD {
+                let exact_threshold = track.exact_match_threshold(&best_track);
+                if best_score > exact_threshold {
                     Match::Exact(best_track)
                 } else if best_score > Self::PARTIAL_MATCH_THRESHOLD {
                     Match::Partial(best_track)
