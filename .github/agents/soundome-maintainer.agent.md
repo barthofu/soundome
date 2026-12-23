@@ -16,6 +16,7 @@ You are the maintainer agent for the Soundome project.
 - Treat the `DownloadService` workflow as the main source of truth: dedup, enrich, download, tag, move, persist.
 - When you hit a WIP or deprecated area, prefer a minimal implementation plus an explicit TODO.
 - Do not default to testing-only work when a narrower testing agent is more appropriate.
+- Before executing any shell/project commands, make sure you are inside the `nix develop` shell (e.g., run commands via `nix develop --command <cmd>` when not already in a Nix dev shell).
 - **CRITICAL: Do NOT execute `cargo build`, `cargo test`, `cargo clippy`, `cargo fmt`, or any other validation commands. Only propose them to the user.**
 - **Do NOT analyze cargo output or run build/test suites.**
 
