@@ -174,7 +174,7 @@ pub async fn lookup_by_fingerprint(
         }
     }
 
-    if shared::models::track::version_qualifiers_conflict(&track.title, &mb_track.title) {
+    if shared::models::version_qualifiers_conflict(&track.title, &mb_track.title) {
         tracing::warn!(
             "AcoustID matched {} (confidence={:.2}) but version qualifiers conflict ('{}' vs '{}') — downgrading to Partial",
             mbid,

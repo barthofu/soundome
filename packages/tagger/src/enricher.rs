@@ -274,7 +274,7 @@ async fn run_providers(track: &Track, providers: &[MetadataProvider]) -> Match<T
         for i in 0..partials.len() {
             let (idx_a, score_a, ref cand_a) = partials[i];
             if score_a < CONSENSUS_PARTIAL_MIN_SCORE
-                || shared::models::track::version_qualifiers_conflict(&track.title, &cand_a.title)
+                || shared::models::version_qualifiers_conflict(&track.title, &cand_a.title)
             {
                 continue;
             }
@@ -282,7 +282,7 @@ async fn run_providers(track: &Track, providers: &[MetadataProvider]) -> Match<T
                 if *idx_b == idx_a || *score_b < CONSENSUS_PARTIAL_MIN_SCORE {
                     continue;
                 }
-                if shared::models::track::version_qualifiers_conflict(&track.title, &cand_b.title) {
+                if shared::models::version_qualifiers_conflict(&track.title, &cand_b.title) {
                     continue;
                 }
                 let agreement = cand_a.compare(cand_b);

@@ -7,8 +7,7 @@ use musicbrainz_rs::entity::release::ReleaseStatus;
 use musicbrainz_rs::entity::release_group::{ReleaseGroupPrimaryType, ReleaseGroupSecondaryType};
 use musicbrainz_rs::entity::{artist_credit::ArtistCredit, recording::Recording, release::Release};
 use musicbrainz_rs::prelude::*;
-use shared::models::track::ISRC_PREFIX;
-use shared::models::{AlbumType, Platform, Reference, ReferenceType};
+use shared::models::{AlbumType, Platform, Reference, ReferenceType, ISRC_PREFIX};
 use shared::utils::enums::Match;
 use shared::utils::string::{string_similarity, SimilarityAlgorithm};
 use shared::{
@@ -113,7 +112,7 @@ impl MusicBrainz {
             return Match::None;
         };
 
-        if !shared::models::track::version_qualifiers_conflict(&track.title, &best_track.title)
+        if !shared::models::version_qualifiers_conflict(&track.title, &best_track.title)
             && best_score >= Self::ISRC_SANITY_THRESHOLD
         {
             tracing::info!(

@@ -208,11 +208,7 @@ fn map_track(track: &SpTrack, album_context: Option<&SpAlbum>, track_ref: Refere
                 ref_type: ReferenceType::Metadata,
                 platform: Platform::Unknown,
                 external_id: Some(normalized.clone()),
-                external_url: Some(format!(
-                    "{}{}",
-                    shared::models::track::ISRC_PREFIX,
-                    normalized
-                )),
+                external_url: Some(format!("{}{}", shared::models::ISRC_PREFIX, normalized)),
             });
         }
     }
