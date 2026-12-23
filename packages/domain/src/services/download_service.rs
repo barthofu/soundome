@@ -2206,9 +2206,42 @@ impl DownloadService {
             }
             Err(e) => return Err(e),
         };
+        // Post-download duration sanity check on YouTube / YouTube Music fallback
+        // downloads (e.g. Spotify or SoundCloud DRM resolved through YouTube):
+        // if the downloaded audio differs significantly from the expected duration,
+        // route to manual validation instead of finalizing a wrong clip/video.
+        const YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS: i32 = 10;
+        if let Some(staged_path) = &file_path_opt {
+            let is_youtube_fallback = matches!(
+                track.get_source_platform(),
+                Platform::Spotify | Platform::SoundCloud
+            ) && track.get_provider().is_some_and(|p| {
+                matches!(p.platform, Platform::Youtube | Platform::YoutubeMusic)
+            });
+
+            if is_youtube_fallback {
+                if let (Some(expected), Some(actual)) =
+                    (track.duration, Track::probe_audio_duration(staged_path))
+                {
+                    if (expected - actual).abs() > YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS {
+                        tracing::warn!(
+                            "YouTube fallback audio duration mismatch for '{}': expected {}s, got {}s — routing to manual validation",
+                            track.title,
+                            expected,
+                            actual
+                        );
+                        should_validate = true;
+                        track.needs_validation = true;
+                        track.validation_reason = Some("audio_duration_mismatch".to_string());
+                    }
+                }
+            }
+        }
+
         // Acoustic fingerprint fallback (AcoustID): when text enrichment yielded
         // Partial/None and we have a staged audio file, try identifying the
         // recording directly from its audio fingerprint.
+        let mut staged_fingerprint: Option<Vec<u32>> = None;
         if let Some(staged_path) = &file_path_opt {
             if should_validate
                 && matches!(
@@ -2231,6 +2264,7 @@ impl DownloadService {
                     } else if !track.needs_validation {
                         should_validate = false;
                     }
+                    staged_fingerprint = Some(fp);
                 }
             }
         }
@@ -2295,10 +2329,33 @@ impl DownloadService {
 
         let file_path = file_path_opt.expect("checked is_none above");
 
-        // Step 3: Deduplication
+        // Step 3: Deduplication (title/artist first, then Chromaprint acoustic fallback)
         if existing_track.is_none() {
             tracing::info!("Deduping track in database");
             existing_track = self.dedupe_track(conn, &track).await;
+        }
+
+        // Compute/reuse Chromaprint fingerprint so URL-imported tracks also benefit
+        // from cross-platform acoustic dedup and are indexed for future imports.
+        let fp_opt = staged_fingerprint.or_else(|| compute_fingerprint(&file_path).ok());
+        if let Some(ref fp) = fp_opt {
+            if existing_track.is_none() {
+                existing_track = self.dedupe_by_fingerprint(conn, &track, fp).await;
+            }
+            let has_fp_ref = track.references.iter().any(|r| {
+                r.external_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with(CHROMAPRINT_PREFIX))
+            });
+            if !has_fp_ref {
+                track.references.push(Reference {
+                    id: None,
+                    ref_type: ReferenceType::Metadata,
+                    platform: Platform::Unknown,
+                    external_id: None,
+                    external_url: Some(format!("{CHROMAPRINT_PREFIX}{}", encode_fingerprint(fp))),
+                });
+            }
         }
 
         match existing_track {
@@ -2387,11 +2444,25 @@ impl DownloadService {
         }
 
         // Get metadata from all enabled providers
-        let best_match = if for_ingest {
+        let mut best_match = if for_ingest {
             tagger::enricher::get_best_match_from_track_for_ingest(track).await
         } else {
             tagger::enricher::get_best_match_from_track(track).await
         };
+
+        // Fallback AI cleanup for non-SoundCloud tracks (e.g. YouTube uploads or
+        // noisy local files) when the first enrichment pass finds nothing at all.
+        if matches!(best_match, Match::None)
+            && track.get_source_platform() != Platform::SoundCloud
+        {
+            if let Ok(true) = fetcher::clean_single_track_with_ai(track).await {
+                best_match = if for_ingest {
+                    tagger::enricher::get_best_match_from_track_for_ingest(track).await
+                } else {
+                    tagger::enricher::get_best_match_from_track(track).await
+                };
+            }
+        }
 
         // Apply best match metadata
         if let Match::Exact(matched_track) = best_match {

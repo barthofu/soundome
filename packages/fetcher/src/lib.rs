@@ -3,9 +3,10 @@ pub mod spotify;
 pub mod youtube;
 pub mod youtube_music;
 
+use ai::AIBackend;
 use async_trait::async_trait;
 use shared::errors::Error;
-use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, Track};
+use shared::models::{Album, Artist, Platform, Playlist, PlaylistTrack, SimplifiedTrack, Track};
 use shared::types::SoundomeResult;
 use soundcloud::Soundcloud;
 use spotify::Spotify;
@@ -70,6 +71,70 @@ pub fn curate_source_url(url: &str) -> String {
     } else {
         format!("{base}?{}", kept.join("&"))
     }
+}
+
+/// Best-effort AI metadata cleanup for a single track from any source (e.g.
+/// YouTube uploads or untagged local files) when metadata enrichment returns
+/// `Match::None`. Returns `Ok(true)` if the title or artists actually changed,
+/// or `Ok(false)` when AI is unavailable or made no changes.
+pub async fn clean_single_track_with_ai(track: &mut Track) -> SoundomeResult<bool> {
+    let Ok(ai_client) = ai::AIClient::new() else {
+        return Ok(false);
+    };
+    let prompt = ai::prompts::clean_track_title_and_artist_name(true)?;
+    let input = SimplifiedTrack {
+        id: track
+            .get_source()
+            .and_then(|r| r.external_id)
+            .unwrap_or_else(|| "single".to_string()),
+        title: track.title.clone(),
+        artists: track.artists.iter().map(|a| a.name.clone()).collect(),
+    };
+
+    let processed: SimplifiedTrack = match ai_client.generate_with_data(&prompt, input.clone()).await
+    {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("Fallback AI cleanup failed for '{}': {}", track.title, e);
+            return Ok(false);
+        }
+    };
+
+    let new_title = processed.title.trim();
+    let new_artists: Vec<String> = processed
+        .artists
+        .into_iter()
+        .map(|a| a.trim().to_string())
+        .filter(|a| !a.is_empty())
+        .collect();
+
+    if new_title.is_empty() || new_artists.is_empty() {
+        return Ok(false);
+    }
+
+    let old_artists: Vec<String> = track.artists.iter().map(|a| a.name.clone()).collect();
+    if new_title == track.title && new_artists == old_artists {
+        return Ok(false);
+    }
+
+    tracing::info!(
+        "Fallback AI cleanup refined '{}' ({:?}) -> '{}' ({:?})",
+        track.title,
+        old_artists,
+        new_title,
+        new_artists
+    );
+    track.title = new_title.to_string();
+    track.artists = new_artists
+        .into_iter()
+        .map(|name| Artist {
+            id: None,
+            name,
+            icon: None,
+            references: Vec::new(),
+        })
+        .collect();
+    Ok(true)
 }
 
 #[async_trait]
