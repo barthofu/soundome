@@ -300,6 +300,12 @@ pub struct TaggerConfig {
     /// ENV: SOUNDOME__TAGGER__INGEST_METADATA_PROVIDERS
     #[serde(default = "TaggerConfig::default_ingest_providers")]
     pub ingest_metadata_providers: Vec<String>,
+
+    /// Optional AcoustID API key (application key) used as an acoustic-fingerprint
+    /// fallback when text-based metadata enrichment cannot find an exact match.
+    /// ENV: SOUNDOME__TAGGER__ACOUSTID_API_KEY
+    #[serde(default)]
+    pub acoustid_api_key: Option<String>,
 }
 
 impl Default for TaggerConfig {
@@ -307,6 +313,7 @@ impl Default for TaggerConfig {
         Self {
             metadata_providers: Self::default_providers(),
             ingest_metadata_providers: Self::default_ingest_providers(),
+            acoustid_api_key: None,
         }
     }
 }

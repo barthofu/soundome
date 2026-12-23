@@ -443,6 +443,37 @@ impl Track {
         self.audio_quality().map(|q| q.bitrate_bps)
     }
 
+    /// Probe the actual audio duration (in whole seconds) of a local file using
+    /// `symphonia`. Returns `None` when the file cannot be opened or demuxed.
+    pub fn probe_audio_duration(path: &std::path::Path) -> Option<i32> {
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::probe::Hint;
+
+        let file = File::open(path).ok()?;
+        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+
+        let probed = symphonia::default::get_probe()
+            .format(&hint, mss, &Default::default(), &Default::default())
+            .ok()?;
+        let params = &probed
+            .format
+            .default_track()
+            .or_else(|| probed.format.tracks().first())?
+            .codec_params;
+
+        let frames = params.n_frames?;
+        let sample_rate = params.sample_rate? as u64;
+        if frames == 0 || sample_rate == 0 {
+            return None;
+        }
+        Some((frames as f64 / sample_rate as f64).round() as i32)
+    }
+
     /// Display a track in a user-friendly format
     pub fn display(&self) -> String {
         let artists = self

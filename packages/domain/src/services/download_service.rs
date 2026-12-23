@@ -2172,7 +2172,7 @@ impl DownloadService {
 
         // Step 1: Enrich metadata
         tracing::info!("Getting metadata via tagger providers");
-        let (should_validate, mut existing_track) =
+        let (mut should_validate, mut existing_track) =
             self.enrich_metada(conn, &mut track, false).await?;
 
         // Step 2: Try to download to staging.
@@ -2206,6 +2206,35 @@ impl DownloadService {
             }
             Err(e) => return Err(e),
         };
+        // Acoustic fingerprint fallback (AcoustID): when text enrichment yielded
+        // Partial/None and we have a staged audio file, try identifying the
+        // recording directly from its audio fingerprint.
+        if let Some(staged_path) = &file_path_opt {
+            if should_validate
+                && matches!(
+                    track.validation_reason.as_deref(),
+                    Some("metadata_partial_match") | Some("metadata_no_match")
+                )
+                && config::Config::get()
+                    .tagger
+                    .acoustid_api_key
+                    .as_deref()
+                    .is_some_and(|k| !k.trim().is_empty())
+            {
+                if let Ok(fp) = compute_fingerprint(staged_path) {
+                    if let Some(existing_by_mb) = self
+                        .try_acoustid_enrichment(conn, &mut track, &fp, staged_path)
+                        .await
+                    {
+                        existing_track = Some(existing_by_mb);
+                        should_validate = false;
+                    } else if !track.needs_validation {
+                        should_validate = false;
+                    }
+                }
+            }
+        }
+
         // Repair path: if this source is already a finalized library track whose
         // audio file has gone missing, adopt the fresh download into it — keeping
         // its reviewed metadata and identity — regardless of the enrich/dedup
@@ -2430,6 +2459,56 @@ impl DownloadService {
             track.needs_validation = true;
             track.validation_reason = Some("metadata_no_match".to_string());
             Ok((true, None))
+        }
+    }
+
+    /// Try to enrich an unmatched/partially-matched track using its Chromaprint
+    /// fingerprint via AcoustID → MusicBrainz.
+    ///
+    /// On an `Exact` hit: clears `needs_validation`/`validation_reason`, transposes
+    /// metadata from the MusicBrainz recording, and returns `Some(existing_track)` if
+    /// that MusicBrainz reference already exists in the DB.
+    async fn try_acoustid_enrichment(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &mut Track,
+        raw_fp: &[u32],
+        file_path: &Path,
+    ) -> Option<Track> {
+        let duration = track
+            .duration
+            .or_else(|| Track::probe_audio_duration(file_path))?;
+
+        match tagger::enricher::lookup_by_fingerprint(raw_fp, duration, track).await {
+            Match::Exact(matched_track) => {
+                if let Some(mb_ref) = matched_track
+                    .get_metadata()
+                    .and_then(|s| s.external_url.clone())
+                {
+                    if let Some(existing_track) = self.track_service.get_by_url(conn, &mb_ref) {
+                        tracing::info!(
+                            "AcoustID matched existing DB track: {}",
+                            existing_track.display()
+                        );
+                        track.needs_validation = false;
+                        track.validation_reason = None;
+                        return Some(existing_track);
+                    }
+                }
+
+                track.transpose_metadata_from_source(&matched_track);
+                track.needs_validation = false;
+                track.validation_reason = None;
+                None
+            }
+            Match::Partial(matched_track) => {
+                track.transpose_refs_without_album(&matched_track);
+                if track.validation_reason.as_deref() == Some("metadata_no_match") {
+                    track.validation_reason = Some("metadata_partial_match".to_string());
+                }
+                None
+            }
+            Match::None => None,
         }
     }
 

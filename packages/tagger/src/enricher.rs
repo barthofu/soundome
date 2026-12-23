@@ -86,6 +86,41 @@ pub async fn get_best_match_from_track_for_ingest(track: &Track) -> Match<Track>
     run_providers(track, &build_providers_from_list(&order)).await
 }
 
+/// Acoustic-fingerprint fallback via AcoustID → MusicBrainz.
+/// When AcoustID returns an `Exact` match that still lacks complementary fields
+/// (e.g. cover art or artist icons), query the remaining non-MusicBrainz
+/// providers to fill them in without overwriting the MusicBrainz identity.
+pub async fn lookup_by_fingerprint(
+    raw_fp: &[u32],
+    duration_secs: i32,
+    track: &Track,
+) -> Match<Track> {
+    let result = providers::acoustid::lookup_by_fingerprint(raw_fp, duration_secs, track).await;
+    let Match::Exact(mut exact) = result else {
+        return result;
+    };
+
+    if needs_complementary_enrichment(&exact) {
+        let providers = build_providers();
+        for provider in &providers {
+            if matches!(provider, MetadataProvider::MusicBrainz(_)) {
+                continue;
+            }
+            if !needs_complementary_enrichment(&exact) {
+                break;
+            }
+            match provider.get_best_match_from_track(&exact).await {
+                Match::Exact(t) | Match::Partial(t) if exact.compare(&t) > 0.8 => {
+                    merge_complementary_fields(&mut exact, &t);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    Match::Exact(exact)
+}
+
 /// Minimum score for each partial candidate to qualify for cross-provider consensus.
 const CONSENSUS_PARTIAL_MIN_SCORE: f64 = 0.72;
 /// Minimum agreement score between two independent providers to promote a consensus match.

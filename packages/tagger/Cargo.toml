@@ -10,6 +10,9 @@ fetcher = { path = "../fetcher" }
 
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
+base64 = { workspace = true }
+rusty-chromaprint = { workspace = true }
+serde = { workspace = true }
 
 id3 = "1.16.2"
 metaflac = "0.2.8"
