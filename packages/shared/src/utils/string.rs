@@ -29,7 +29,17 @@ pub fn string_similarity(s1: &str, s2: &str, similarity_algorithm: SimilarityAlg
     let normalized_s1 = normalize_string(s1);
     let normalized_s2 = normalize_string(s2);
 
-    if (normalized_s1.is_empty() && normalized_s2.is_empty()) || normalized_s1 == normalized_s2 {
+    if normalized_s1.is_empty() && normalized_s2.is_empty() {
+        let t1 = s1.trim();
+        let t2 = s2.trim();
+        return if (t1.is_empty() && t2.is_empty()) || t1.to_lowercase() == t2.to_lowercase() {
+            1.0
+        } else {
+            0.0
+        };
+    }
+
+    if normalized_s1 == normalized_s2 {
         return 1.0;
     }
 
@@ -54,7 +64,7 @@ pub fn string_similarity(s1: &str, s2: &str, similarity_algorithm: SimilarityAlg
  * Normalizes the Damerau-Levenshtein distance to a 0-1 range.
  */
 fn normalized_damerau_levenshtein(s1: &str, s2: &str) -> f64 {
-    let max_len = s1.len().max(s2.len());
+    let max_len = s1.chars().count().max(s2.chars().count());
     if max_len == 0 {
         return 1.0;
     } // If both strings are empty, they are identical
@@ -65,14 +75,16 @@ fn normalized_damerau_levenshtein(s1: &str, s2: &str) -> f64 {
 /**
  * Normalizes and cleans the input string:
  * - Converts to lowercase
- * - Normalizes Unicode to remove accents (NFD normalization)
- * - Strips non-ASCII characters
+ * - Normalizes Unicode to remove combining accents (NFD decomposition)
+ * - Preserves Unicode letters/digits (including non-Latin scripts such as
+ *   Japanese, Korean, Cyrillic, Greek, Arabic, Chinese) along with whitespace
+ *   and ASCII punctuation, while stripping combining diacritical marks.
  */
 pub fn normalize_string(s: &str) -> String {
-    s.to_lowercase() // Convert to lowercase
-        .nfd() // Normalize using NFD (decomposing accented characters)
-        .filter(|c| c.is_ascii()) // Remove non-ASCII characters
-        .collect() // Collect into a new string
+    s.to_lowercase()
+        .nfd()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace() || c.is_ascii_punctuation())
+        .collect()
 }
 
 /**
@@ -314,6 +326,20 @@ mod tests {
         assert_eq!(
             normalized, "",
             "Empty string should remain empty after normalization."
+        );
+    }
+
+    #[test]
+    fn test_non_latin_strings_are_preserved_and_distinguished() {
+        assert_eq!(normalize_string("東京"), "東京");
+        assert_eq!(normalize_string("Привет"), "привет");
+        assert!(
+            string_similarity("東京", "大阪", SimilarityAlgorithm::Smart) < 0.2,
+            "Distinct non-Latin titles must never score as identical"
+        );
+        assert_eq!(
+            string_similarity("東京", "東京", SimilarityAlgorithm::Smart),
+            1.0
         );
     }
 
