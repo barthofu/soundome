@@ -11,19 +11,22 @@
       let
         pkgs = import nixpkgs { inherit system; };
         pkgs-master = import nixpkgs-master { inherit system; };
-        naersk-lib = pkgs.callPackage naersk { };
+        naersk-lib = pkgs.callPackage naersk {
+          cargo = pkgs-master.cargo;
+          rustc = pkgs-master.rustc;
+        };
       in
       {
         defaultPackage = naersk-lib.buildPackage ./.;
         devShell = with pkgs; mkShell {
           buildInputs = [
             # languages
-            cargo
-            rustc
-            rustfmt
+            pkgs-master.cargo
+            pkgs-master.rustc
+            pkgs-master.rustfmt
             pre-commit
             pkgs-master.rustPackages.clippy
-            rust-analyzer
+            pkgs-master.rust-analyzer
 
             # tools
             pkg-config
@@ -46,7 +49,7 @@
 
           ];
 
-          RUST_SRC_PATH = rustPlatform.rustLibSrc;
+          RUST_SRC_PATH = pkgs-master.rustPlatform.rustLibSrc;
           PKG_CONFIG_PATH = "${pkgs.openssl.dev}/lib/pkgconfig";
           LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
 
