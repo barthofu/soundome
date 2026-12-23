@@ -496,6 +496,7 @@ fn rocket() -> _ {
                 routes::validations::reject_validation,
                 routes::validations::get_match_candidates,
                 routes::validations::get_youtube_provider_candidates,
+                routes::validations::reenrich_pending,
                 routes::download::download,
                 routes::tasks::get_all,
                 routes::tasks::get_active_count,

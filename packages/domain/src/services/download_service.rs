@@ -128,6 +128,16 @@ pub struct ArtworkBackfillSummary {
     pub errors: usize,
 }
 
+/// Result of a batch re-enrichment pass over pending validation tracks.
+#[derive(Debug, Default, Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct ReenrichSummary {
+    pub total: usize,
+    pub finalized: usize,
+    pub still_pending: usize,
+    pub skipped: usize,
+    pub errors: usize,
+}
+
 /// Result of a one-shot acoustic-fingerprint backfill over the library.
 #[derive(Debug, Default, Clone)]
 pub struct FingerprintBackfillSummary {
@@ -1843,6 +1853,106 @@ impl DownloadService {
         let track = self.track_service.get_by_id(conn, id)?;
         let candidates = tagger::enricher::get_candidates_for_track(&track).await;
         Ok(candidates)
+    }
+
+    /// Re-run metadata enrichment (plus AcoustID when configured) over all
+    /// pending validation tracks that failed metadata matching, automatically
+    /// finalizing any that now reach a high-confidence `Match::Exact`.
+    pub async fn reenrich_pending_validations(
+        &self,
+        conn: &mut SqliteConnection,
+    ) -> SoundomeResult<ReenrichSummary> {
+        let pending = self.track_service.get_pending_validations(conn)?;
+        let mut summary = ReenrichSummary {
+            total: pending.len(),
+            ..Default::default()
+        };
+
+        let acoustid_enabled = config::Config::get()
+            .tagger
+            .acoustid_api_key
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty());
+
+        for mut track in pending {
+            let eligible = matches!(
+                track.validation_reason.as_deref(),
+                Some("metadata_partial_match") | Some("metadata_no_match")
+            );
+            if !eligible {
+                summary.skipped += 1;
+                continue;
+            }
+
+            let Some(staged_path) = track.file_path.clone().filter(|p| p.exists()) else {
+                summary.skipped += 1;
+                continue;
+            };
+
+            let enrich_res = self.enrich_metada(conn, &mut track, false).await;
+            let (mut should_validate, existing_match) = match enrich_res {
+                Ok(pair) => pair,
+                Err(e) => {
+                    tracing::warn!("Re-enrich failed for '{}': {}", track.title, e);
+                    summary.errors += 1;
+                    continue;
+                }
+            };
+
+            if existing_match.is_some() {
+                // Leave duplicate resolution to manual validation to avoid unexpected merges.
+                summary.still_pending += 1;
+                continue;
+            }
+
+            if should_validate && acoustid_enabled {
+                if let Ok(fp) = compute_fingerprint(&staged_path) {
+                    let existing_by_mb = self
+                        .try_acoustid_enrichment(conn, &mut track, &fp, &staged_path)
+                        .await;
+                    if existing_by_mb.is_none() && !track.needs_validation {
+                        should_validate = false;
+                    }
+                }
+            }
+
+            if should_validate {
+                summary.still_pending += 1;
+                continue;
+            }
+
+            track.needs_validation = false;
+            track.validation_reason = None;
+            if let Err(e) = self.process_track_file(&mut track, &staged_path).await {
+                tracing::warn!(
+                    "Re-enrich: failed to finalize file for '{}': {}",
+                    track.title,
+                    e
+                );
+                summary.errors += 1;
+                continue;
+            }
+            if let Err(e) = self.save_track(conn, &track).await {
+                tracing::warn!(
+                    "Re-enrich: failed to persist finalized track '{}': {}",
+                    track.title,
+                    e
+                );
+                summary.errors += 1;
+                continue;
+            }
+            summary.finalized += 1;
+        }
+
+        tracing::info!(
+            "Pending validation re-enrich complete: {}/{} finalized, {} still pending, {} skipped, {} errors",
+            summary.finalized,
+            summary.total,
+            summary.still_pending,
+            summary.skipped,
+            summary.errors
+        );
+        Ok(summary)
     }
 
     /// Called after a user approves a pending validation through the web UI.

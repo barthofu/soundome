@@ -3,7 +3,7 @@ use std::sync::Arc;
 use domain::services::{
     download_service::MatchCandidate, track_service::ValidationPatch, ServiceLayer,
 };
-use rocket::{delete, get, http::Status, patch, serde::json::Json};
+use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -404,6 +404,34 @@ pub async fn get_youtube_provider_candidates(
                 .collect(),
         )
     })
+    .map_err(|err| {
+        crate::utils::error::Error::Custom(CustomError {
+            status: Status::InternalServerError,
+            code: "Internal".to_string(),
+            message: err.to_string(),
+        })
+    })
+}
+
+/// Re-run metadata enrichment (including AcoustID when configured) over all
+/// pending validation tracks and automatically finalize any that now reach
+/// a high-confidence exact match.
+#[openapi]
+#[post("/validations/reenrich")]
+pub async fn reenrich_pending(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<domain::services::download_service::ReenrichSummary>, crate::utils::error::Error> {
+    let services = Arc::clone(services);
+
+    db.run(move |conn| {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(services.download_service.reenrich_pending_validations(conn))
+        })
+    })
+    .await
+    .map(Json)
     .map_err(|err| {
         crate::utils::error::Error::Custom(CustomError {
             status: Status::InternalServerError,
