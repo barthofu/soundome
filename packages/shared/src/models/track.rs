@@ -152,13 +152,13 @@ fn contains_whole_phrase(haystack: &str, phrase: &str) -> bool {
             || haystack[..abs]
                 .chars()
                 .next_back()
-                .map_or(true, |c| !c.is_alphanumeric());
+                .is_none_or(|c| !c.is_alphanumeric());
         let right_idx = abs + plen;
         let right_ok = right_idx >= bytes.len()
             || haystack[right_idx..]
                 .chars()
                 .next()
-                .map_or(true, |c| !c.is_alphanumeric());
+                .is_none_or(|c| !c.is_alphanumeric());
         if left_ok && right_ok {
             return true;
         }
