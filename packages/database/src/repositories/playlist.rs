@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use domain::ports::repositories::{
-    Page, PlaylistFilterOptions, PlaylistQuery, PlaylistRepository,
-};
+use domain::ports::repositories::{Page, PlaylistFilterOptions, PlaylistQuery, PlaylistRepository};
 
 use diesel::prelude::*;
 use diesel::{ExpressionMethods, OptionalExtension, QueryDsl, RunQueryDsl, SqliteConnection};
@@ -224,8 +222,11 @@ impl PlaylistRepository for DieselPlaylistRepository {
         }
         if let Some(owner) = &q.owner {
             if owner == "__none__" {
-                count_q = count_q
-                    .filter(schema::playlist::owner.is_null().or(schema::playlist::owner.eq("")));
+                count_q = count_q.filter(
+                    schema::playlist::owner
+                        .is_null()
+                        .or(schema::playlist::owner.eq("")),
+                );
             } else {
                 count_q = count_q.filter(schema::playlist::owner.eq(owner));
             }
@@ -242,8 +243,11 @@ impl PlaylistRepository for DieselPlaylistRepository {
         }
         if let Some(owner) = &q.owner {
             if owner == "__none__" {
-                query = query
-                    .filter(schema::playlist::owner.is_null().or(schema::playlist::owner.eq("")));
+                query = query.filter(
+                    schema::playlist::owner
+                        .is_null()
+                        .or(schema::playlist::owner.eq("")),
+                );
             } else {
                 query = query.filter(schema::playlist::owner.eq(owner));
             }

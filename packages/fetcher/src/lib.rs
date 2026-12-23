@@ -91,14 +91,14 @@ pub async fn clean_single_track_with_ai(track: &mut Track) -> SoundomeResult<boo
         artists: track.artists.iter().map(|a| a.name.clone()).collect(),
     };
 
-    let processed: SimplifiedTrack = match ai_client.generate_with_data(&prompt, input.clone()).await
-    {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!("Fallback AI cleanup failed for '{}': {}", track.title, e);
-            return Ok(false);
-        }
-    };
+    let processed: SimplifiedTrack =
+        match ai_client.generate_with_data(&prompt, input.clone()).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("Fallback AI cleanup failed for '{}': {}", track.title, e);
+                return Ok(false);
+            }
+        };
 
     let new_title = processed.title.trim();
     let new_artists: Vec<String> = processed

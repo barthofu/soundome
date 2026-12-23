@@ -2325,9 +2325,9 @@ impl DownloadService {
             let is_youtube_fallback = matches!(
                 track.get_source_platform(),
                 Platform::Spotify | Platform::SoundCloud
-            ) && track.get_provider().is_some_and(|p| {
-                matches!(p.platform, Platform::Youtube | Platform::YoutubeMusic)
-            });
+            ) && track
+                .get_provider()
+                .is_some_and(|p| matches!(p.platform, Platform::Youtube | Platform::YoutubeMusic));
 
             if is_youtube_fallback {
                 if let (Some(expected), Some(actual)) =
@@ -2562,8 +2562,7 @@ impl DownloadService {
 
         // Fallback AI cleanup for non-SoundCloud tracks (e.g. YouTube uploads or
         // noisy local files) when the first enrichment pass finds nothing at all.
-        if matches!(best_match, Match::None)
-            && track.get_source_platform() != Platform::SoundCloud
+        if matches!(best_match, Match::None) && track.get_source_platform() != Platform::SoundCloud
         {
             if let Ok(true) = fetcher::clean_single_track_with_ai(track).await {
                 best_match = if for_ingest {

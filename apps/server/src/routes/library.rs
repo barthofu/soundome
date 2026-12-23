@@ -143,32 +143,34 @@ pub async fn counts(
     services: &rocket::State<Arc<ServiceLayer>>,
 ) -> Result<Json<LibraryCountsDto>, Error> {
     let services = Arc::clone(services);
-    db.run(move |conn| -> shared::types::SoundomeResult<LibraryCountsDto> {
-        let tracks = services.track_service.count(conn)?;
-        let needs_validation = services.track_service.count_pending_validations(conn)?;
-        let albums = services.album_service.count(conn)?;
-        let artists = services.artist_service.count(conn)?;
-        let playlists = services.playlist_service.count(conn)?;
-        let ratings = services.track_service.get_ratings(conn)?;
-        let mut liked = 0i64;
-        let mut disliked = 0i64;
-        for (_, r) in ratings {
-            match r {
-                shared::models::Rating::Liked => liked += 1,
-                shared::models::Rating::Disliked => disliked += 1,
+    db.run(
+        move |conn| -> shared::types::SoundomeResult<LibraryCountsDto> {
+            let tracks = services.track_service.count(conn)?;
+            let needs_validation = services.track_service.count_pending_validations(conn)?;
+            let albums = services.album_service.count(conn)?;
+            let artists = services.artist_service.count(conn)?;
+            let playlists = services.playlist_service.count(conn)?;
+            let ratings = services.track_service.get_ratings(conn)?;
+            let mut liked = 0i64;
+            let mut disliked = 0i64;
+            for (_, r) in ratings {
+                match r {
+                    shared::models::Rating::Liked => liked += 1,
+                    shared::models::Rating::Disliked => disliked += 1,
+                }
             }
-        }
-        Ok(LibraryCountsDto {
-            tracks,
-            tracks_finalized: (tracks - needs_validation).max(0),
-            needs_validation,
-            albums,
-            artists,
-            playlists,
-            liked,
-            disliked,
-        })
-    })
+            Ok(LibraryCountsDto {
+                tracks,
+                tracks_finalized: (tracks - needs_validation).max(0),
+                needs_validation,
+                albums,
+                artists,
+                playlists,
+                liked,
+                disliked,
+            })
+        },
+    )
     .await
     .map(Json)
     .map_err(|err| {

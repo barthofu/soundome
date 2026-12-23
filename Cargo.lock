@@ -5436,6 +5436,7 @@ name = "tagger"
 version = "0.1.0"
 dependencies = [
  "bandcamp",
+ "base64 0.22.1",
  "chrono",
  "config 0.1.0",
  "fetcher",
@@ -5445,7 +5446,10 @@ dependencies = [
  "metaflac",
  "mp4ameta",
  "musicbrainz_rs",
+ "rusty-chromaprint",
+ "serde",
  "shared",
+ "tokio",
  "tracing",
 ]
 
