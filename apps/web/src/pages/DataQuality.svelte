@@ -431,102 +431,212 @@
     return value == null ? null : `quality metric ${value}`;
   }
 
+  let pageMeta = $derived.by(() => {
+    if (section === 'duplicates') {
+      if (loading) return `Scanning ${entityType}…`;
+      return `${groups.length} ${entityType} group${groups.length !== 1 ? 's' : ''} · ${ignored.length} ignored`;
+    }
+    if (section === 'references') {
+      if (referenceTab === 'structural') {
+        if (findingsLoading) return 'Scanning structural references…';
+        return `${findings.length} structural finding${findings.length !== 1 ? 's' : ''}`;
+      }
+      if (remoteLoading) return 'Loading remote audit…';
+      return `${remoteResults.length} audited · ${remoteIssues.length} mismatch${remoteIssues.length !== 1 ? 'es' : ''}`;
+    }
+    if (cleanupLoading) return 'Loading cleanup status…';
+    return `${orphans.length} orphan${orphans.length !== 1 ? 's' : ''} · ${playlistIssues.length} playlist issue${playlistIssues.length !== 1 ? 's' : ''}`;
+  });
+
   onMount(() => {
     void loadDuplicates();
   });
 </script>
 
-<div class="data-quality">
-  <div class="header">
-    <div>
+<div class="dq-page">
+  <header class="page-head">
+    <div class="header-text">
       <h1>Data Quality</h1>
-      <p class="subtitle">Review duplicate suggestions and inspect structural reference issues.</p>
+      <p class="page-meta">{pageMeta}</p>
+      <p class="lede">Review duplicate suggestions, audit references, and clean up orphaned records.</p>
     </div>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Data quality sections">
+    <button
+      role="tab"
+      class="tab"
+      class:active={section === 'duplicates'}
+      aria-selected={section === 'duplicates'}
+      onclick={() => selectSection('duplicates')}
+    >
+      Duplicates
+      {#if groups.length > 0}
+        <span class="tab-count">{groups.length}</span>
+      {/if}
+    </button>
+    <button
+      role="tab"
+      class="tab"
+      class:active={section === 'references'}
+      aria-selected={section === 'references'}
+      onclick={() => selectSection('references')}
+    >
+      Reference audit
+      {#if findings.length > 0 || remoteIssues.length > 0}
+        <span class="tab-count tab-count--warning">{findings.length + remoteIssues.length}</span>
+      {/if}
+    </button>
+    <button
+      role="tab"
+      class="tab"
+      class:active={section === 'cleanup'}
+      aria-selected={section === 'cleanup'}
+      onclick={() => selectSection('cleanup')}
+    >
+      Cleanup
+      {#if orphans.length + playlistIssues.length > 0}
+        <span class="tab-count">{orphans.length + playlistIssues.length}</span>
+      {/if}
+    </button>
   </div>
 
-  <nav class="section-tabs" aria-label="Data quality sections">
-    <button class:active={section === 'duplicates'} onclick={() => selectSection('duplicates')}>Duplicates</button>
-    <button class:active={section === 'references'} onclick={() => selectSection('references')}>Reference audit</button>
-    <button class:active={section === 'cleanup'} onclick={() => selectSection('cleanup')}>Cleanup</button>
-  </nav>
-
   {#if section === 'duplicates'}
-    <div class="entity-tabs" aria-label="Duplicate entity type">
-      {#each entityTabs as tab (tab.value)}
-        <button class:active={entityType === tab.value} onclick={() => selectEntityType(tab.value)}>{tab.label}</button>
-      {/each}
-      <div class="toolbar-actions">
-        <span class="count">{groups.length} group{groups.length !== 1 ? 's' : ''}</span>
-        <button class="btn-refresh" onclick={loadDuplicates} disabled={loading}>{loading ? 'Scanning…' : 'Re-scan'}</button>
+    <div class="toolbar">
+      <div class="filter-group" role="group" aria-label="Duplicate entity type">
+        {#each entityTabs as tab (tab.value)}
+          <button
+            class="filter-btn"
+            class:active={entityType === tab.value}
+            aria-pressed={entityType === tab.value}
+            onclick={() => selectEntityType(tab.value)}
+          >
+            {tab.label}
+          </button>
+        {/each}
       </div>
+      <span class="count">{groups.length} group{groups.length !== 1 ? 's' : ''}</span>
+      <button class="btn-secondary btn-sm" onclick={loadDuplicates} disabled={loading}>
+        {#if loading}
+          <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Scanning…
+        {:else}
+          <i class="pxi pxi-refresh" aria-hidden="true"></i>Re-scan
+        {/if}
+      </button>
     </div>
 
-    {#if operationError}<p class="status error">{operationError}</p>{/if}
+    {#if operationError}
+      <div class="callout callout-error" role="alert">
+        <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+        <div class="callout-body">
+          <strong>Operation failed</strong>
+          <span>{operationError}</span>
+        </div>
+      </div>
+    {/if}
+
     {#if error}
-      <p class="status error">{error}</p>
+      <div class="callout callout-error" role="alert">
+        <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+        <div class="callout-body">
+          <strong>Couldn't load duplicate suggestions</strong>
+          <span>{error}</span>
+        </div>
+      </div>
     {:else if loading}
-      <p class="status">Scanning for similar {entityType}…</p>
+      <ul class="skeleton-list" aria-hidden="true">
+        {#each { length: 3 } as _}
+          <li class="skeleton-card">
+            <div class="sk sk-head"></div>
+            <div class="sk-grid">
+              <div class="sk sk-box"></div>
+              <div class="sk sk-box"></div>
+            </div>
+          </li>
+        {/each}
+      </ul>
     {:else if groups.length === 0}
-      <p class="status ok">No duplicate suggestions found for {entityType}.</p>
+      <div class="empty">
+        <i class="pxi pxi-check" aria-hidden="true"></i>
+        <p class="empty-title">No duplicates found</p>
+        <p class="empty-hint">No duplicate suggestions found for {entityType}.</p>
+      </div>
     {:else}
-      <p class="helper">Groups use the existing Soundome similarity models. The suggested keep-target has the most linked tracks, then references, then the cleanest name.</p>
+      <p class="tab-hint">
+        Groups use Soundome's similarity models. The suggested keep-target has the most linked tracks, then references, then the cleanest name.
+      </p>
       <div class="group-list">
         {#each groups as group (groupKey(group))}
           {@const key = groupKey(group)}
           {@const targetId = chosenTarget(group)}
           <article class="group-card">
             <header class="group-header">
-              <div>
-                <strong>{group.candidates.length} similar {group.entity_type}s</strong>
+              <div class="group-title-wrap">
+                <h2 class="group-title">{group.candidates.length} similar {group.entity_type}s</h2>
                 <span class="group-subtitle">Choose the record to keep, or mark the group as unrelated.</span>
               </div>
-              <span class="recommended">Suggested: #{group.suggested_target_id}</span>
+              <span class="suggested-tag mono">Suggested #{group.suggested_target_id}</span>
             </header>
 
             <div class="candidate-grid">
               {#each group.candidates as candidate (candidate.id)}
                 <section class="candidate" class:target={targetId === candidate.id}>
                   <div class="candidate-heading">
-                    <div>
+                    <div class="candidate-ident">
                       <div class="candidate-name">{candidate.name}</div>
-                      <div class="candidate-id">ID #{candidate.id}</div>
+                      <div class="candidate-id mono">#{candidate.id}</div>
                     </div>
-                    <label class="target-choice">
-                      <input type="radio" name={key} checked={targetId === candidate.id} onchange={() => chooseTarget(group, candidate.id)} />
-                      Keep
+                    <label class="target-choice" class:selected={targetId === candidate.id}>
+                      <input
+                        type="radio"
+                        name={key}
+                        checked={targetId === candidate.id}
+                        onchange={() => chooseTarget(group, candidate.id)}
+                      />
+                      <span>Keep</span>
                     </label>
                   </div>
 
-                  {#if group.candidates.length > 2}
-                    <button
-                      class="btn-exclude"
-                      onclick={() => excludeCandidate(group, candidate.id)}
-                      disabled={activeGroup === key}
-                      title="Persistently exclude this item from the current group"
-                    >
-                      Exclude from group
-                    </button>
+                  {#if candidate.artists.length > 0}
+                    <div class="candidate-meta">Artists: {candidate.artists.join(', ')}</div>
                   {/if}
-
-                  {#if candidate.artists.length > 0}<div class="candidate-meta">Artists: {candidate.artists.join(', ')}</div>{/if}
-                  {#if candidate.album_title}<div class="candidate-meta">Album: {candidate.album_title}</div>{/if}
-                  <div class="candidate-meta">
+                  {#if candidate.album_title}
+                    <div class="candidate-meta">Album: {candidate.album_title}</div>
+                  {/if}
+                  <div class="candidate-meta mono">
                     {#if candidate.track_count > 0}{candidate.track_count} track{candidate.track_count !== 1 ? 's' : ''}{/if}
-                    {#if candidate.album_count > 0} · {candidate.album_count} album{candidate.album_count !== 1 ? 's' : ''}{/if}
-                    {#if candidate.date} · {candidate.date.slice(0, 4)}{/if}
+                    {#if candidate.album_count > 0}{candidate.track_count > 0 ? ' · ' : ''}{candidate.album_count} album{candidate.album_count !== 1 ? 's' : ''}{/if}
+                    {#if candidate.date}{(candidate.track_count > 0 || candidate.album_count > 0) ? ' · ' : ''}{candidate.date.slice(0, 4)}{/if}
                     {#if formatDuration(candidate.duration)} · {formatDuration(candidate.duration)}{/if}
                     {#if formatQualityValue(candidate.quality_value)} · {formatQualityValue(candidate.quality_value)}{/if}
-                    · {candidate.reference_count} reference{candidate.reference_count !== 1 ? 's' : ''}
+                    {(candidate.track_count > 0 || candidate.album_count > 0 || candidate.date || formatDuration(candidate.duration) || formatQualityValue(candidate.quality_value)) ? ' · ' : ''}{candidate.reference_count} reference{candidate.reference_count !== 1 ? 's' : ''}
                   </div>
+
                   {#if candidate.references.length > 0}
                     <div class="reference-links">
                       {#each candidate.references as reference, index (reference.id ?? `${reference.platform}-${index}`)}
                         {#if reference.external_url}
-                          <a href={reference.external_url} target="_blank" rel="noreferrer">{reference.platform} · {reference.ref_type}</a>
+                          <a class="ref-chip" href={reference.external_url} target="_blank" rel="noreferrer">
+                            <span>{reference.platform} · {reference.ref_type}</span>
+                            <i class="pxi pxi-external-link" aria-hidden="true"></i>
+                          </a>
                         {:else}
-                          <span>{reference.platform} · {reference.ref_type}</span>
+                          <span class="ref-chip muted">{reference.platform} · {reference.ref_type}</span>
                         {/if}
                       {/each}
+                    </div>
+                  {/if}
+
+                  {#if group.candidates.length > 2}
+                    <div class="candidate-footer">
+                      <button
+                        class="btn-ghost btn-sm"
+                        onclick={() => excludeCandidate(group, candidate.id)}
+                        disabled={activeGroup === key}
+                        title="Persistently exclude this item from the current group"
+                      >
+                        <i class="pxi pxi-close" aria-hidden="true"></i>Exclude from group
+                      </button>
                     </div>
                   {/if}
                 </section>
@@ -534,11 +644,15 @@
             </div>
 
             <footer class="group-actions">
-              <button class="btn-ignore" onclick={() => ignoreGroup(group)} disabled={activeGroup === key}>
+              <button class="btn-secondary btn-sm" onclick={() => ignoreGroup(group)} disabled={activeGroup === key}>
                 Not a duplicate
               </button>
-              <button class="btn-merge" onclick={() => mergeGroup(group)} disabled={activeGroup === key}>
-                {activeGroup === key ? 'Working…' : `Merge into #${targetId}`}
+              <button class="btn-primary btn-sm" onclick={() => mergeGroup(group)} disabled={activeGroup === key}>
+                {#if activeGroup === key}
+                  <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Working…
+                {:else}
+                  Merge into #{targetId}
+                {/if}
               </button>
             </footer>
           </article>
@@ -547,135 +661,270 @@
     {/if}
 
     <details class="ignored-list">
-      <summary>Ignored pairs ({ignored.length})</summary>
+      <summary class="ignored-summary">
+        <i class="pxi pxi-chevron-right" aria-hidden="true"></i>
+        <span>Ignored pairs</span>
+        <span class="mono ignored-count">{ignored.length}</span>
+      </summary>
       {#if ignored.length === 0}
-        <p class="status">No pairs ignored.</p>
+        <p class="ignored-empty">No pairs ignored.</p>
       {:else}
-        <div class="ignored-rows">
+        <ul class="detail-list">
           {#each ignored as pair (pair.id_a + ':' + pair.id_b)}
-            <div class="ignored-row">
-              <span>{pair.entity_type} #{pair.id_a} and #{pair.id_b}</span>
-              <button class="btn-undo" onclick={() => undoIgnore(pair)}>Undo</button>
-            </div>
+            <li class="detail-row">
+              <span class="mono">{pair.entity_type} #{pair.id_a} ↔ #{pair.id_b}</span>
+              <button class="btn-ghost btn-sm" onclick={() => undoIgnore(pair)}>
+                <i class="pxi pxi-undo" aria-hidden="true"></i>Undo
+              </button>
+            </li>
           {/each}
-        </div>
+        </ul>
       {/if}
     </details>
   {:else if section === 'references'}
-    <div class="entity-tabs" aria-label="Reference audit mode">
-      <button class:active={referenceTab === 'structural'} onclick={() => selectReferenceTab('structural')}>Structural</button>
-      <button class:active={referenceTab === 'remote'} onclick={() => selectReferenceTab('remote')}>Remote</button>
+    <div class="toolbar">
+      <div class="filter-group" role="group" aria-label="Reference audit mode">
+        <button
+          class="filter-btn"
+          class:active={referenceTab === 'structural'}
+          aria-pressed={referenceTab === 'structural'}
+          onclick={() => selectReferenceTab('structural')}
+        >
+          Structural
+        </button>
+        <button
+          class="filter-btn"
+          class:active={referenceTab === 'remote'}
+          aria-pressed={referenceTab === 'remote'}
+          onclick={() => selectReferenceTab('remote')}
+        >
+          Remote
+        </button>
+      </div>
+
+      {#if referenceTab === 'structural'}
+        <span class="count">{findings.length} finding{findings.length !== 1 ? 's' : ''}</span>
+        <button class="btn-secondary btn-sm" onclick={loadFindings} disabled={findingsLoading}>
+          {#if findingsLoading}
+            <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Scanning…
+          {:else}
+            <i class="pxi pxi-refresh" aria-hidden="true"></i>Re-scan
+          {/if}
+        </button>
+      {:else}
+        <span class="count">{remoteVisibleResults.length} / {remoteResults.length} shown</span>
+        <div class="toolbar-buttons">
+          <button class="btn-secondary btn-sm" onclick={loadRemoteResults} disabled={remoteLoading}>
+            {#if remoteLoading}
+              <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Refreshing…
+            {:else}
+              <i class="pxi pxi-refresh" aria-hidden="true"></i>Refresh
+            {/if}
+          </button>
+          <button class="btn-primary btn-sm" onclick={runRemoteAudit} disabled={remoteStarting}>
+            {#if remoteStarting}
+              <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Starting…
+            {:else}
+              <i class="pxi pxi-play" aria-hidden="true"></i>Run remote audit
+            {/if}
+          </button>
+        </div>
+      {/if}
     </div>
 
     {#if referenceTab === 'structural'}
-    <div class="toolbar reference-toolbar">
-      <button class="btn-refresh" onclick={loadFindings} disabled={findingsLoading}>
-        {findingsLoading ? 'Scanning…' : 'Re-scan'}
-      </button>
-      <span class="count">{findings.length} finding{findings.length !== 1 ? 's' : ''}</span>
-      <span class="helper">Structural checks only — no network calls.</span>
-    </div>
+      <p class="tab-hint">Structural checks only — no network calls.</p>
 
-    {#if findingError}
-      <p class="status error">{findingError}</p>
-    {:else if findingsLoading}
-      <p class="status">Scanning…</p>
-    {:else if findings.length === 0}
-      <p class="status ok">No structural anomaly found. Your reference data looks consistent.</p>
-    {:else}
-      <div class="findings">
-        {#each findings as finding, i (i)}
-          <div class="finding-card kind-{finding.kind}">
-            <div class="finding-header">
-              <span class="finding-kind">{kindLabels[finding.kind]}</span>
-              {#if finding.platform}<span class="finding-platform">{finding.platform}</span>{/if}
-            </div>
-            <p class="finding-message">{finding.message}</p>
-            {#if finding.entities.length > 0}
-              <div class="finding-entities">
-                {#each finding.entities as entity (entity.entity_type + entity.id)}
-                  <span class="entity-chip">{entity.entity_type} #{entity.id} — {entity.name}</span>
-                {/each}
-              </div>
-            {/if}
+      {#if findingError}
+        <div class="callout callout-error" role="alert">
+          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+          <div class="callout-body">
+            <strong>Structural scan failed</strong>
+            <span>{findingError}</span>
           </div>
-        {/each}
-      </div>
-    {/if}
+        </div>
+      {:else if findingsLoading}
+        <ul class="skeleton-list" aria-hidden="true">
+          {#each { length: 3 } as _}
+            <li class="skeleton-card">
+              <div class="sk sk-head"></div>
+              <div class="sk sk-sub"></div>
+            </li>
+          {/each}
+        </ul>
+      {:else if findings.length === 0}
+        <div class="empty">
+          <i class="pxi pxi-check" aria-hidden="true"></i>
+          <p class="empty-title">No structural anomalies</p>
+          <p class="empty-hint">Your reference data looks consistent.</p>
+        </div>
+      {:else}
+        <div class="findings">
+          {#each findings as finding, i (i)}
+            <article class="finding-card kind-{finding.kind}">
+              <div class="finding-header">
+                <span class="status-tag kind-tag-{finding.kind}">{kindLabels[finding.kind]}</span>
+                {#if finding.platform}
+                  <span class="meta-chip">{finding.platform}</span>
+                {/if}
+              </div>
+              <p class="finding-message">{finding.message}</p>
+              {#if finding.entities.length > 0}
+                <div class="finding-entities">
+                  {#each finding.entities as entity (entity.entity_type + entity.id)}
+                    <span class="entity-chip mono">{entity.entity_type} #{entity.id} — {entity.name}</span>
+                  {/each}
+                </div>
+              {/if}
+            </article>
+          {/each}
+        </div>
+      {/if}
     {:else}
-      <div class="toolbar reference-toolbar">
-        <button class="btn-merge" onclick={runRemoteAudit} disabled={remoteStarting}>
-          {remoteStarting ? 'Starting…' : 'Run remote audit'}
+      <p class="tab-hint">
+        Sends manual requests to supported providers. Results are cached; this view never starts an audit automatically.
+      </p>
+
+      {#if remoteTaskId != null}
+        <div class="callout callout-info" role="status">
+          <i class="pxi pxi-clock" aria-hidden="true"></i>
+          <div class="callout-body">
+            <strong>Remote audit queued</strong>
+            <span>Task <span class="mono">#{remoteTaskId}</span> is running. Track its progress on the Activity page, then refresh these results.</span>
+          </div>
+        </div>
+      {/if}
+
+      <div class="filter-group" role="group" aria-label="Filter by audit status">
+        <button class="filter-btn" class:active={remoteStatusFilter === 'mismatch'} onclick={() => { remoteStatusFilter = 'mismatch'; }}>
+          Mismatch
+          {#if remoteIssues.length > 0}<span class="mini-badge">{remoteIssues.length}</span>{/if}
         </button>
-        <button class="btn-refresh" onclick={loadRemoteResults} disabled={remoteLoading}>
-          {remoteLoading ? 'Refreshing…' : 'Refresh results'}
+        <button class="filter-btn" class:active={remoteStatusFilter === 'unreachable'} onclick={() => { remoteStatusFilter = 'unreachable'; }}>
+          Unreachable <span class="chip-count">{remoteUnreachableCount}</span>
+        </button>
+        <button class="filter-btn" class:active={remoteStatusFilter === 'unsupported'} onclick={() => { remoteStatusFilter = 'unsupported'; }}>
+          Unsupported <span class="chip-count">{remoteUnsupportedCount}</span>
+        </button>
+        <button class="filter-btn" class:active={remoteStatusFilter === 'missing'} onclick={() => { remoteStatusFilter = 'missing'; }}>
+          Missing <span class="chip-count">{remoteMissingCount}</span>
+        </button>
+        <button class="filter-btn" class:active={remoteStatusFilter === 'ok'} onclick={() => { remoteStatusFilter = 'ok'; }}>
+          Matches <span class="chip-count">{remoteMatchesCount}</span>
+        </button>
+        <button class="filter-btn" class:active={remoteStatusFilter === 'dismissed'} onclick={() => { remoteStatusFilter = 'dismissed'; }}>
+          Dismissed <span class="chip-count">{remoteDismissedCount}</span>
+        </button>
+        <button class="filter-btn" class:active={remoteStatusFilter === 'all'} onclick={() => { remoteStatusFilter = 'all'; }}>
+          All <span class="chip-count">{remoteResults.length}</span>
         </button>
       </div>
-      <div class="audit-summary">
-        <span class="summary-title">Filter:</span>
-        <button class="summary-item mismatch" class:active={remoteStatusFilter === 'mismatch'} onclick={() => { remoteStatusFilter = 'mismatch'; }}>Mismatch ({remoteIssues.length})</button>
-        <button class="summary-item unreachable" class:active={remoteStatusFilter === 'unreachable'} onclick={() => { remoteStatusFilter = 'unreachable'; }}>Unreachable ({remoteUnreachableCount})</button>
-        <button class="summary-item unsupported" class:active={remoteStatusFilter === 'unsupported'} onclick={() => { remoteStatusFilter = 'unsupported'; }}>Unsupported ({remoteUnsupportedCount})</button>
-        <button class="summary-item missing" class:active={remoteStatusFilter === 'missing'} onclick={() => { remoteStatusFilter = 'missing'; }}>Missing metadata ({remoteMissingCount})</button>
-        <button class="summary-item verified" class:active={remoteStatusFilter === 'ok'} onclick={() => { remoteStatusFilter = 'ok'; }}>Matches ({remoteMatchesCount})</button>
-        <button class="summary-item dismissed" class:active={remoteStatusFilter === 'dismissed'} onclick={() => { remoteStatusFilter = 'dismissed'; }}>Dismissed ({remoteDismissedCount})</button>
-        <button class="summary-item all-filter" class:active={remoteStatusFilter === 'all'} onclick={() => { remoteStatusFilter = 'all'; }}>All ({remoteResults.length})</button>
-      </div>
+
       <div class="remote-filters">
-        <input class="remote-search" placeholder="Search local name, remote name, URL or ID…" bind:value={remoteSearch} />
-        <select bind:value={remotePlatformFilter} aria-label="Filter by platform">
+        <div class="search-field">
+          <i class="pxi pxi-search field-icon" aria-hidden="true"></i>
+          <input
+            type="text"
+            class="remote-search"
+            placeholder="Search local name, remote name, URL or ID…"
+            bind:value={remoteSearch}
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search remote audit results"
+          />
+        </div>
+        <select class="filter-select" bind:value={remotePlatformFilter} aria-label="Filter by platform">
           <option value="all">All platforms</option>
           {#each [...new Set(remoteResults.map(result => result.platform).filter((platform): platform is string => platform != null))].sort() as platform}
             <option value={platform}>{platform}</option>
           {/each}
         </select>
-        <select bind:value={remoteEntityFilter} aria-label="Filter by item type">
+        <select class="filter-select" bind:value={remoteEntityFilter} aria-label="Filter by item type">
           <option value="all">All item types</option>
           <option value="artist">Artists</option>
           <option value="album">Albums</option>
           <option value="track">Tracks</option>
         </select>
       </div>
-      <p class="helper">This sends manual requests to supported providers. Results are cached; this view never starts an audit automatically.</p>
-      {#if remoteTaskId != null}
-        <p class="task-notice">Remote audit queued as task #{remoteTaskId}. Track its progress on the Tasks page, then refresh these results.</p>
-      {/if}
+
       {#if remoteError}
-        <p class="status error">{remoteError}</p>
+        <div class="callout callout-error" role="alert">
+          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+          <div class="callout-body">
+            <strong>Remote audit error</strong>
+            <span>{remoteError}</span>
+          </div>
+        </div>
       {:else if remoteLoading}
-        <p class="status">Loading cached remote audit results…</p>
+        <ul class="skeleton-list" aria-hidden="true">
+          {#each { length: 3 } as _}
+            <li class="skeleton-card">
+              <div class="sk sk-head"></div>
+              <div class="sk sk-sub"></div>
+            </li>
+          {/each}
+        </ul>
       {:else if remoteResults.length === 0}
-        <p class="status">No remote audit results yet. Use “Run remote audit” to query the providers.</p>
+        <div class="empty">
+          <i class="pxi pxi-link" aria-hidden="true"></i>
+          <p class="empty-title">No remote audit results yet</p>
+          <p class="empty-hint">Use “Run remote audit” to query supported providers and inspect reference matches.</p>
+        </div>
       {:else if remoteVisibleResults.length === 0}
-        <p class="status ok">No result matches the current filters.</p>
+        <div class="empty">
+          <i class="pxi pxi-filter" aria-hidden="true"></i>
+          <p class="empty-title">No matching results</p>
+          <p class="empty-hint">No remote audit result matches the current filters.</p>
+        </div>
       {:else}
         <div class="findings">
           {#each remoteVisibleResults as result (result.id)}
             <article class="finding-card remote-result status-{result.status}">
               <div class="finding-header">
-                <span class="finding-kind">{result.entity_type} · {result.local_name}</span>
-                <span class="audit-status">{auditStatusLabel(result.status)}</span>
-                {#if result.platform}<span class="finding-platform">{result.platform}</span>{/if}
-                {#if result.ref_type}<span class="finding-platform">{result.ref_type}</span>{/if}
+                <span class="finding-title">{result.local_name}</span>
+                <span class="meta-chip">{result.entity_type}</span>
+                <span class="status-tag status-tag-{result.status}">{auditStatusLabel(result.status)}</span>
+                {#if result.platform}<span class="meta-chip">{result.platform}</span>{/if}
+                {#if result.ref_type}<span class="meta-chip">{result.ref_type}</span>{/if}
               </div>
-              <div class="remote-comparison">
-                <span><strong>Local:</strong> {result.local_name}</span>
-                <span><strong>Remote:</strong> {result.remote_name ?? '—'}</span>
-                {#if result.similarity_score != null}<span><strong>Similarity:</strong> {Math.round(result.similarity_score * 100)}%</span>{/if}
+              <dl class="remote-comparison">
+                <div class="comp-row">
+                  <dt>Local</dt>
+                  <dd>{result.local_name}</dd>
+                </div>
+                <div class="comp-row">
+                  <dt>Remote</dt>
+                  <dd>{result.remote_name ?? '—'}</dd>
+                </div>
+                {#if result.similarity_score != null}
+                  <div class="comp-row">
+                    <dt>Similarity</dt>
+                    <dd class="mono">{Math.round(result.similarity_score * 100)}%</dd>
+                  </div>
+                {/if}
+              </dl>
+              <div class="remote-meta-row">
+                {#if result.external_url}
+                  <a class="audit-url" href={result.external_url} target="_blank" rel="noreferrer">
+                    <span>Open reference</span>
+                    <i class="pxi pxi-external-link" aria-hidden="true"></i>
+                  </a>
+                {/if}
+                {#if result.checked_at}
+                  <span class="checked-at mono">Checked {result.checked_at}</span>
+                {/if}
               </div>
-              {#if result.external_url}
-                <a class="audit-url" href={result.external_url} target="_blank" rel="noreferrer">Open reference ↗</a>
-              {/if}
-              {#if result.checked_at}<div class="candidate-meta">Checked {result.checked_at}</div>{/if}
-              <div class="group-actions audit-actions">
+              <div class="audit-actions">
                 {#if result.status === 'mismatch' && result.remote_name}
-                  <button class="btn-merge" onclick={() => applyRemoteName(result)}>Apply remote name</button>
+                  <button class="btn-primary btn-sm" onclick={() => applyRemoteName(result)}>Apply remote name</button>
                 {/if}
                 {#if result.status !== 'dismissed'}
-                  <button class="btn-ignore" onclick={() => dismissRemoteResult(result)}>Dismiss</button>
+                  <button class="btn-secondary btn-sm" onclick={() => dismissRemoteResult(result)}>Dismiss</button>
                 {/if}
                 {#if result.platform != null && result.ref_type != null}
-                  <button class="btn-delete-reference" onclick={() => removeAuditedReference(result)}>Delete reference</button>
+                  <button class="btn-danger btn-sm" onclick={() => removeAuditedReference(result)}>
+                    <i class="pxi pxi-trash" aria-hidden="true"></i>Delete reference
+                  </button>
                 {/if}
               </div>
             </article>
@@ -684,135 +933,800 @@
       {/if}
     {/if}
   {:else}
-    <div class="toolbar cleanup-toolbar">
-      <button class="btn-refresh" onclick={loadCleanup} disabled={cleanupLoading}>{cleanupLoading ? 'Refreshing…' : 'Refresh cleanup data'}</button>
+    <div class="toolbar">
+      <span class="count">{orphans.length} orphan{orphans.length !== 1 ? 's' : ''} · {playlistIssues.length} playlist issue{playlistIssues.length !== 1 ? 's' : ''}</span>
+      <button class="btn-secondary btn-sm" onclick={loadCleanup} disabled={cleanupLoading}>
+        {#if cleanupLoading}
+          <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Refreshing…
+        {:else}
+          <i class="pxi pxi-refresh" aria-hidden="true"></i>Refresh
+        {/if}
+      </button>
     </div>
-    {#if cleanupError}<p class="status error">{cleanupError}</p>{/if}
-    {#if cleanupMessage}<p class="status ok">{cleanupMessage}</p>{/if}
+
+    {#if cleanupError}
+      <div class="callout callout-error" role="alert">
+        <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+        <div class="callout-body">
+          <strong>Cleanup error</strong>
+          <span>{cleanupError}</span>
+        </div>
+      </div>
+    {/if}
+    {#if cleanupMessage}
+      <div class="callout callout-success" role="status">
+        <i class="pxi pxi-check" aria-hidden="true"></i>
+        <div class="callout-body"><span>{cleanupMessage}</span></div>
+      </div>
+    {/if}
+
     {#if cleanupLoading}
-      <p class="status">Loading cleanup data…</p>
+      <ul class="skeleton-list" aria-hidden="true">
+        {#each { length: 3 } as _}
+          <li class="skeleton-card">
+            <div class="sk sk-head"></div>
+            <div class="sk sk-sub"></div>
+          </li>
+        {/each}
+      </ul>
     {:else}
-      <section class="cleanup-card">
-        <h2>Orphans <span>{orphans.length}</span></h2>
-        <p>Artists and albums with no linked tracks.</p>
-        {#if orphans.length > 0}<div class="chip-list">{#each orphans as orphan (orphan.entity_type + orphan.id)}<span class="entity-chip">{orphan.entity_type} #{orphan.id} — {orphan.name}</span>{/each}</div>{/if}
-        <button class="btn-delete-reference" onclick={removeOrphans} disabled={cleanupWorking || orphans.length === 0}>Delete all orphans</button>
-      </section>
-      <section class="cleanup-card">
-        <h2>Playlist consistency <span>{playlistIssues.length}</span></h2>
-        <p>Missing or duplicate positions are repaired into a deterministic zero-based order.</p>
-        {#if playlistIssues.length === 0}<p class="status ok">No playlist position issues found.</p>{/if}
-        {#each playlistIssues as issue (issue.playlist_id)}
-          <div class="cleanup-row"><span><strong>{issue.playlist_name}</strong> · {issue.track_count} tracks · {issue.missing_positions} missing · duplicates: {issue.duplicate_positions.join(', ') || 'none'}</span><button class="btn-merge" onclick={() => fixPlaylist(issue)} disabled={cleanupWorking}>Renumber</button></div>
-        {/each}
-      </section>
-      <section class="cleanup-card">
-        <h2>AI cleanup log <span>{cleanupLog.length}</span></h2>
-        <p>Metadata changes captured during SoundCloud AI cleanup.</p>
-        {#if cleanupLog.length === 0}<p class="status">No cleanup changes recorded yet.</p>{/if}
-        {#each cleanupLog as entry (entry.id)}
-          <div class="log-row"><strong>{entry.before_title}</strong> → <strong>{entry.after_title}</strong><br /><span>{entry.before_artists.join(', ') || '—'} → {entry.after_artists.join(', ') || '—'} · {entry.created_at ?? 'pending timestamp'}</span></div>
-        {/each}
-      </section>
-      <section class="cleanup-card">
-        <h2>Covers &amp; icons</h2>
-        <p>Fetch missing images from existing references. This retains the established best-effort behavior.</p>
-        <div class="group-actions"><button class="btn-refresh" onclick={() => fetchImages('icons')} disabled={iconsFetching}>{iconsFetching ? 'Fetching icons…' : 'Fetch artist icons'}</button><button class="btn-refresh" onclick={() => fetchImages('covers')} disabled={coversFetching}>{coversFetching ? 'Fetching covers…' : 'Fetch album covers'}</button></div>
-      </section>
+      <div class="cleanup-grid">
+        <section class="cleanup-card">
+          <div class="cleanup-head">
+            <h2>Orphans</h2>
+            <span class="meta-chip mono">{orphans.length}</span>
+          </div>
+          <p class="cleanup-desc">Artists and albums with no linked tracks.</p>
+          {#if orphans.length > 0}
+            <div class="chip-list">
+              {#each orphans as orphan (orphan.entity_type + orphan.id)}
+                <span class="entity-chip mono">{orphan.entity_type} #{orphan.id} — {orphan.name}</span>
+              {/each}
+            </div>
+          {:else}
+            <p class="cleanup-ok"><i class="pxi pxi-check" aria-hidden="true"></i>No orphaned records found.</p>
+          {/if}
+          <div class="cleanup-actions">
+            <button class="btn-danger btn-sm" onclick={removeOrphans} disabled={cleanupWorking || orphans.length === 0}>
+              <i class="pxi pxi-trash" aria-hidden="true"></i>Delete all orphans
+            </button>
+          </div>
+        </section>
+
+        <section class="cleanup-card">
+          <div class="cleanup-head">
+            <h2>Playlist consistency</h2>
+            <span class="meta-chip mono">{playlistIssues.length}</span>
+          </div>
+          <p class="cleanup-desc">Missing or duplicate positions are repaired into a deterministic zero-based order.</p>
+          {#if playlistIssues.length === 0}
+            <p class="cleanup-ok"><i class="pxi pxi-check" aria-hidden="true"></i>No playlist position issues found.</p>
+          {:else}
+            <ul class="detail-list">
+              {#each playlistIssues as issue (issue.playlist_id)}
+                <li class="detail-row">
+                  <div class="detail-main">
+                    <span class="detail-title">{issue.playlist_name}</span>
+                    <span class="detail-sub mono">
+                      {issue.track_count} tracks · {issue.missing_positions} missing · duplicates: {issue.duplicate_positions.join(', ') || 'none'}
+                    </span>
+                  </div>
+                  <button class="btn-primary btn-sm" onclick={() => fixPlaylist(issue)} disabled={cleanupWorking}>
+                    Renumber
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+
+        <section class="cleanup-card">
+          <div class="cleanup-head">
+            <h2>AI cleanup log</h2>
+            <span class="meta-chip mono">{cleanupLog.length}</span>
+          </div>
+          <p class="cleanup-desc">Metadata changes captured during SoundCloud AI cleanup.</p>
+          {#if cleanupLog.length === 0}
+            <p class="cleanup-muted">No cleanup changes recorded yet.</p>
+          {:else}
+            <ul class="detail-list">
+              {#each cleanupLog as entry (entry.id)}
+                <li class="detail-row log-entry">
+                  <div class="log-titles">
+                    <strong>{entry.before_title}</strong>
+                    <i class="pxi pxi-arrow-right" aria-hidden="true"></i>
+                    <strong>{entry.after_title}</strong>
+                  </div>
+                  <div class="log-meta mono">
+                    <span>{entry.before_artists.join(', ') || '—'} → {entry.after_artists.join(', ') || '—'}</span>
+                    <span>{entry.created_at ?? 'pending timestamp'}</span>
+                  </div>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </section>
+
+        <section class="cleanup-card">
+          <div class="cleanup-head">
+            <h2>Covers &amp; icons</h2>
+          </div>
+          <p class="cleanup-desc">Fetch missing images from existing references using best-effort provider lookups.</p>
+          <div class="cleanup-actions">
+            <button class="btn-secondary btn-sm" onclick={() => fetchImages('icons')} disabled={iconsFetching}>
+              {#if iconsFetching}
+                <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Fetching icons…
+              {:else}
+                <i class="pxi pxi-user" aria-hidden="true"></i>Fetch artist icons
+              {/if}
+            </button>
+            <button class="btn-secondary btn-sm" onclick={() => fetchImages('covers')} disabled={coversFetching}>
+              {#if coversFetching}
+                <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Fetching covers…
+              {:else}
+                <i class="pxi pxi-image" aria-hidden="true"></i>Fetch album covers
+              {/if}
+            </button>
+          </div>
+        </section>
+      </div>
     {/if}
   {/if}
 </div>
 
 <style>
-  .data-quality { padding: 1.5rem; max-width: 1100px; margin: 0 auto; }
-  .header { display: flex; justify-content: space-between; align-items: start; margin-bottom: 1rem; }
-  h1 { font-size: 1.35rem; font-weight: 700; margin: 0 0 0.25rem; }
-  .subtitle,.helper { color: var(--muted); font-size: 0.85rem; margin: 0; }
-  .helper { margin: 0.3rem 0 0.85rem; }
-
-  .section-tabs,.entity-tabs { display: flex; align-items: center; gap: 0.4rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
-  .section-tabs button,.entity-tabs > button {
-    border: 0; border-bottom: 2px solid transparent; padding: 0.65rem 0.8rem;
-    background: transparent; color: var(--muted); cursor: pointer; font: inherit;
+  .dq-page {
+    width: 100%;
+    box-sizing: border-box;
+    padding: var(--space-page);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
   }
-  .section-tabs button.active,.entity-tabs > button.active { color: var(--text); border-bottom-color: var(--accent); }
-  .entity-tabs { border-bottom: 0; }
-  .toolbar-actions { margin-left: auto; display: flex; align-items: center; gap: 0.75rem; }
-  .toolbar,.reference-toolbar { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
-  .btn-refresh,.btn-ignore,.btn-merge,.btn-undo,.btn-exclude {
-    padding: 0.35rem 0.8rem; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--surface-2); color: var(--text); cursor: pointer; font-family: inherit; font-size: 0.82rem;
+
+  /* ── Header ──────────────────────────────────────────────────────────── */
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
   }
-  button:disabled { opacity: 0.55; cursor: not-allowed; }
-  .btn-refresh:hover:not(:disabled),.btn-ignore:hover:not(:disabled),.btn-undo:hover:not(:disabled),.btn-exclude:hover:not(:disabled) { background: var(--surface); }
-  .btn-exclude { margin-top: 0.6rem; color: var(--muted); }
-  .btn-merge { background: var(--accent); border-color: var(--accent); color: white; font-weight: 650; }
-  .btn-merge:hover:not(:disabled) { filter: brightness(1.1); }
-  .btn-delete-reference { padding: 0.35rem 0.8rem; border: 1px solid color-mix(in srgb, #e05252 55%, var(--border)); border-radius: 6px; background: transparent; color: #e05252; cursor: pointer; font: inherit; font-size: 0.82rem; }
-  .btn-delete-reference:hover { background: color-mix(in srgb, #e05252 10%, transparent); }
-  .btn-toggle-verified { padding: 0.35rem 0.8rem; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font: inherit; font-size: 0.82rem; }
-  .btn-toggle-verified:hover,.btn-toggle-verified.active { background: var(--surface-2); color: var(--text); }
-  .count { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
-  .status { padding: 1rem 0; color: var(--muted); }
-  .status.error { color: #e05252; }
-  .status.ok { color: #22c55e; }
+  .header-text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    max-width: 68ch;
+  }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+  }
+  @media (min-width: 768px) {
+    h1 { font-size: 32px; }
+  }
+  .page-meta {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-2);
+  }
+  .lede,
+  .tab-hint {
+    margin: 0;
+    max-width: 72ch;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .lede { margin-top: 4px; }
 
-  .group-list { display: flex; flex-direction: column; gap: 1rem; }
-  .group-card { border: 1px solid var(--border); background: var(--surface); border-radius: 9px; overflow: hidden; }
-  .group-header { padding: 0.8rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--border); }
-  .group-header > div { display: flex; flex-direction: column; gap: 0.2rem; }
-  .group-subtitle,.candidate-id { color: var(--muted); font-size: 0.75rem; }
-  .recommended { color: #22c55e; font-size: 0.75rem; white-space: nowrap; }
-  .candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0.65rem; padding: 0.8rem; }
-  .candidate { min-width: 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
-  .candidate.target { border-color: color-mix(in srgb, #22c55e 65%, var(--border)); box-shadow: inset 0 0 0 1px color-mix(in srgb, #22c55e 35%, transparent); }
-  .candidate-heading { display: flex; align-items: start; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.55rem; }
-  .candidate-name { font-weight: 700; overflow-wrap: anywhere; }
-  .target-choice { display: flex; align-items: center; gap: 0.25rem; color: #22c55e; font-size: 0.75rem; white-space: nowrap; cursor: pointer; }
-  .candidate-meta { color: var(--muted); font-size: 0.75rem; margin-top: 0.25rem; overflow-wrap: anywhere; }
-  .reference-links { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }
-  .reference-links a,.reference-links span { color: var(--accent); font-size: 0.7rem; }
-  .reference-links span { color: var(--muted); }
-  .group-actions { display: flex; justify-content: flex-end; gap: 0.5rem; border-top: 1px solid var(--border); padding: 0.7rem 0.8rem; }
-  .ignored-list { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
-  .ignored-list summary { cursor: pointer; color: var(--muted); font-size: 0.85rem; }
-  .ignored-rows { margin-top: 0.5rem; }
-  .ignored-row { display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.15rem; border-bottom: 1px solid var(--border); font-size: 0.8rem; }
+  /* ── Tabs & Toolbar ──────────────────────────────────────────────────── */
+  .tabs { margin-bottom: 0; }
+  .tab-count {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    color: var(--muted-2);
+  }
+  .tab-count--warning { color: var(--warning); }
 
-  .findings { display: flex; flex-direction: column; gap: 0.75rem; }
-  .finding-card { border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem 1rem; background: var(--surface); }
-  .finding-card.kind-conflicting_reference { border-left: 3px solid #e05252; }
-  .finding-card.kind-multiple_platform_references,.finding-card.kind-platform_url_mismatch { border-left: 3px solid #f59e0b; }
-  .finding-card.kind-track_missing_source_reference { border-left: 3px solid #6b7280; }
-  .remote-result.status-mismatch { border-left: 3px solid #e05252; }
-  .remote-result.status-ok { border-left: 3px solid #22c55e; }
-  .remote-result.status-unreachable,.remote-result.status-unsupported { border-left: 3px solid #f59e0b; }
-  .remote-result.status-dismissed { border-left: 3px solid #6b7280; opacity: 0.75; }
-  .finding-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem; }
-  .finding-kind { font-weight: 700; font-size: 0.85rem; }
-  .audit-status { border-radius: 999px; background: var(--surface-2); padding: 0.1rem 0.5rem; color: var(--muted); font-size: 0.7rem; }
-  .finding-platform { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--surface-2); border-radius: 4px; padding: 0.1rem 0.4rem; }
-  .finding-message { margin: 0 0 0.5rem; font-size: 0.85rem; }
-  .finding-entities { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-  .entity-chip { font-size: 0.75rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.6rem; color: var(--muted); }
-  .remote-comparison { display: grid; gap: 0.3rem; font-size: 0.82rem; overflow-wrap: anywhere; }
-  .audit-url { display: inline-block; margin-top: 0.45rem; font-size: 0.75rem; color: var(--accent); }
-  .task-notice { padding: 0.55rem 0.75rem; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 0.8rem; }
-  .cleanup-card { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.9rem 1rem; margin-bottom: 0.75rem; }
-  .cleanup-card h2 { font-size: 0.95rem; margin: 0 0 0.3rem; }.cleanup-card h2 span { color: var(--muted); font-weight: 500; }.cleanup-card p { color: var(--muted); font-size: 0.8rem; margin: 0 0 0.65rem; }.chip-list { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.65rem; }.cleanup-row,.log-row { padding: 0.6rem 0; border-top: 1px solid var(--border); font-size: 0.8rem; }.cleanup-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }.log-row span { color: var(--muted); font-size: 0.75rem; }
-  .audit-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; margin: 0.25rem 0 0.25rem; }
-  .summary-title { font-weight: 700; font-size: 0.85rem; margin-right: 0.2rem; }
-  .summary-item { border: 1px solid transparent; border-radius: 999px; padding: 0.12rem 0.55rem; font-size: 0.72rem; background: var(--surface-2); color: var(--muted); cursor: pointer; font: inherit; }
-  .summary-item:hover,.summary-item.active { border-color: var(--border); color: var(--text); }
-  .summary-item.mismatch { color: #e05252; }
-  .summary-item.unreachable,.summary-item.unsupported { color: #f59e0b; }
-  .summary-item.missing { color: #a78bfa; }
-  .summary-item.verified { color: #22c55e; }
-  .summary-item.dismissed { color: var(--muted); }
-  .summary-item.all-filter { color: var(--text); }
-  .remote-filters { display: grid; grid-template-columns: minmax(220px, 1fr) 170px 150px; gap: 0.55rem; margin: 0.65rem 0 0.9rem; }
-  .remote-search,.remote-filters select { min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); padding: 0.42rem 0.6rem; font: inherit; font-size: 0.8rem; }
-  .remote-search:focus,.remote-filters select:focus { outline: 1px solid var(--accent); }
-  .audit-actions { justify-content: flex-start; margin-top: 0.55rem; border-top: 0; padding: 0; flex-wrap: wrap; }
-  @media (max-width: 640px) { .data-quality { padding: 1rem; } .entity-tabs { flex-wrap: wrap; } .toolbar-actions { margin-left: 0; } .group-header { align-items: start; flex-direction: column; } .remote-filters { grid-template-columns: 1fr; } }
+  .toolbar {
+    margin-bottom: 0;
+  }
+  .toolbar-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .chip-count {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-2);
+  }
+
+  /* ── Duplicate Groups ────────────────────────────────────────────────── */
+  .group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .group-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: transparent;
+    overflow: hidden;
+    transition: border-color var(--motion-fast) var(--ease-out);
+  }
+  .group-card:hover {
+    border-color: var(--border-strong);
+  }
+  .group-header {
+    padding: 14px 16px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .group-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .group-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-bright);
+  }
+  .group-subtitle {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .suggested-tag {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+    border-radius: var(--radius-chip);
+    background: color-mix(in srgb, var(--success) 10%, transparent);
+    color: var(--success);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .candidate-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
+    padding: 16px;
+  }
+  .candidate {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    transition: border-color var(--motion-fast) var(--ease-out),
+      background-color var(--motion-fast) var(--ease-out);
+  }
+  .candidate.target {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  }
+  .candidate-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .candidate-ident {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .candidate-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text-bright);
+    overflow-wrap: anywhere;
+  }
+  .candidate-id {
+    font-size: 12px;
+    color: var(--muted-2);
+  }
+  .target-choice {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    user-select: none;
+  }
+  .target-choice.selected {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--accent-muted);
+    color: var(--text-bright);
+  }
+  .target-choice input {
+    width: auto;
+    margin: 0;
+  }
+  .candidate-meta {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .candidate-meta.mono {
+    font-size: 12px;
+    color: var(--muted-2);
+  }
+  .reference-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .ref-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-decoration: none;
+  }
+  .ref-chip .pxi { font-size: 12px; color: var(--muted-2); }
+  a.ref-chip:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+  }
+  a.ref-chip:hover .pxi { color: var(--accent); }
+  .ref-chip.muted { color: var(--muted-2); }
+  .candidate-footer {
+    margin-top: auto;
+    padding-top: 6px;
+  }
+
+  .group-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border-soft);
+  }
+
+  /* ── Ignored Pairs ───────────────────────────────────────────────────── */
+  .ignored-list {
+    border-top: 1px solid var(--border);
+    padding-top: 14px;
+  }
+  .ignored-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    list-style: none;
+  }
+  .ignored-summary::-webkit-details-marker { display: none; }
+  .ignored-summary .pxi {
+    font-size: 16px;
+    transition: transform var(--motion-fast) var(--ease-out);
+  }
+  .ignored-list[open] .ignored-summary .pxi {
+    transform: rotate(90deg);
+  }
+  .ignored-summary:hover { color: var(--text-bright); }
+  .ignored-count { color: var(--muted-2); }
+  .ignored-empty {
+    margin: 12px 0 0;
+    font-size: 13px;
+    color: var(--muted-2);
+  }
+  .ignored-list .detail-list {
+    margin-top: 12px;
+  }
+
+  /* ── Shared Hairline Detail Lists ────────────────────────────────────── */
+  .detail-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+  }
+  .detail-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .detail-row + .detail-row {
+    border-top: 1px solid var(--border-soft);
+  }
+  .detail-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .detail-title {
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .detail-sub {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* ── Findings & Remote Audit ─────────────────────────────────────────── */
+  .findings {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .finding-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: transparent;
+    transition: border-color var(--motion-fast) var(--ease-out);
+  }
+  .finding-card:hover {
+    border-color: var(--border-strong);
+  }
+  .remote-result.status-dismissed {
+    opacity: 0.7;
+  }
+  .finding-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .finding-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-bright);
+  }
+  .status-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+    padding: 0 8px;
+    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border-radius: var(--radius-chip);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .kind-tag-conflicting_reference,
+  .status-tag-mismatch { color: var(--error); }
+  .kind-tag-multiple_platform_references,
+  .kind-tag-platform_url_mismatch,
+  .status-tag-unreachable,
+  .status-tag-unsupported { color: var(--warning); }
+  .status-tag-missing { color: var(--accent); }
+  .status-tag-ok { color: var(--success); }
+  .kind-tag-track_missing_source_reference,
+  .status-tag-dismissed { color: var(--muted); }
+
+  .meta-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 22px;
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .finding-message {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text);
+  }
+  .finding-entities,
+  .chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .entity-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .remote-filters {
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) 170px 150px;
+    gap: 8px;
+  }
+  .search-field {
+    position: relative;
+    min-width: 0;
+  }
+  .field-icon {
+    position: absolute;
+    top: 50%;
+    left: 12px;
+    margin-top: -8px;
+    font-size: 16px;
+    line-height: 1;
+    color: var(--muted-2);
+    pointer-events: none;
+    transition: color var(--motion-fast) var(--ease-out);
+  }
+  .search-field:focus-within .field-icon { color: var(--accent); }
+  .remote-search {
+    min-height: 36px;
+    padding: 0 12px 0 36px;
+    font-size: 14px;
+  }
+  .filter-select {
+    min-width: 0;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+  }
+
+  .remote-comparison {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 8px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+  }
+  .comp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .comp-row dt {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted-2);
+  }
+  .comp-row dd {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .remote-meta-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .audit-url {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .audit-url:hover { text-decoration: underline; }
+  .audit-url .pxi { font-size: 14px; }
+  .checked-at {
+    font-size: 12px;
+    color: var(--muted-2);
+  }
+  .audit-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* ── Cleanup ─────────────────────────────────────────────────────────── */
+  .cleanup-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cleanup-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: transparent;
+  }
+  .cleanup-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cleanup-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text-bright);
+  }
+  .cleanup-desc {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .cleanup-ok {
+    margin: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--success);
+  }
+  .cleanup-ok .pxi { font-size: 16px; }
+  .cleanup-muted {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted-2);
+  }
+  .cleanup-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .log-entry {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .log-titles {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text-bright);
+  }
+  .log-titles .pxi {
+    font-size: 14px;
+    color: var(--muted-2);
+  }
+  .log-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 12px;
+    color: var(--muted-2);
+  }
+
+  /* ── Loading skeleton ────────────────────────────────────────────────── */
+  .skeleton-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .skeleton-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+  }
+  .sk-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+  }
+  .sk {
+    display: block;
+    border-radius: 2px;
+    background: var(--surface-2);
+    animation: sk-pulse 1.3s steps(4) infinite;
+  }
+  .sk-head { width: 32%; height: 14px; }
+  .sk-sub { width: 58%; height: 10px; }
+  .sk-box { height: 76px; border-radius: var(--radius-control); }
+  @keyframes sk-pulse {
+    50% { opacity: 0.45; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sk { animation: none; }
+  }
+
+  @media (max-width: 640px) {
+    .group-header {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .remote-filters {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .remote-search,
+    .filter-select {
+      min-height: 44px;
+    }
+  }
 </style>
