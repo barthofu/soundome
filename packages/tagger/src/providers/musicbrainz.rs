@@ -325,7 +325,7 @@ fn score_release(release: &Release, preferred_album: Option<&str>) -> i32 {
         Some(ReleaseStatus::Promotion) => score -= 10,
         Some(ReleaseStatus::Bootleg) => score -= 40,
         Some(ReleaseStatus::PseudoRelease) => score -= 50,
-        None => {}
+        _ => {}
     }
 
     if let Some(rg) = &release.release_group {
