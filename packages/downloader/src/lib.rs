@@ -53,7 +53,11 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
 
     match source.platform {
         Platform::Spotify => {
-            if spotify::auth::is_connected() {
+            let dl_cfg = &config::Config::get().downloader;
+            if dl_cfg.prefer_spotify_audio
+                && spotify::auth::is_connected()
+                && spotify::is_audio_available()
+            {
                 let sp = spotify::Spotify;
                 match sp.search(track).await {
                     Ok(reference) => return Ok(reference),
@@ -65,10 +69,10 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
                 }
             }
 
-            if !config::Config::get().downloader.allow_youtube_for_spotify {
+            if !dl_cfg.allow_youtube_for_spotify {
                 return Err(Error::Custom(format!(
-                    "Spotify audio is not connected, so '{}' cannot be downloaded from Spotify. \
-                     Connect it in Tools, then Providers, or enable \
+                    "Spotify direct audio is disabled or unavailable, so '{}' cannot be \
+                     downloaded from Spotify. Connect it in Tools, then Providers, or enable \
                      downloader.allow_youtube_for_spotify to match it on YouTube instead.",
                     track.display()
                 )));

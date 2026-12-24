@@ -12,9 +12,10 @@
 //! way; this module extends that to the catalogue endpoints.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -460,10 +461,54 @@ async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> Sou
 }
 
 // ================================================================================================
+// Native catalogue provider (librespot spclient)
+// ================================================================================================
+
+/// Native Spotify catalogue backend registered by `downloader` at startup.
+///
+/// The public Web API (`api.spotify.com/v1/*`) aggressively rate-limits tokens
+/// minted through librespot's shared desktop `client_id`. When a native
+/// `librespot-metadata` (`spclient`) provider is registered, catalogue reads
+/// (playlists, tracks, albums, artists) go through `spclient` directly instead
+/// of hitting `api.spotify.com/v1/*`.
+#[async_trait]
+pub trait SpotifyCatalogueProvider: Send + Sync {
+    async fn get_track(&self, id: &str, track_ref: ReferenceType) -> SoundomeResult<Track>;
+    async fn get_playlist(&self, id: &str, source_url: &str) -> SoundomeResult<Playlist>;
+    async fn get_playlist_tracks(
+        &self,
+        id: &str,
+        track_ref: ReferenceType,
+    ) -> SoundomeResult<Vec<PlaylistTrack>>;
+    async fn get_artist(&self, id: &str) -> SoundomeResult<Artist>;
+    async fn get_artist_tracks(
+        &self,
+        id: &str,
+        track_ref: ReferenceType,
+    ) -> SoundomeResult<Vec<Track>>;
+    async fn get_album(&self, id: &str) -> SoundomeResult<Album>;
+    async fn get_album_tracks(
+        &self,
+        id: &str,
+        track_ref: ReferenceType,
+    ) -> SoundomeResult<Vec<Track>>;
+}
+
+static CATALOGUE_PROVIDER: OnceLock<Arc<dyn SpotifyCatalogueProvider>> = OnceLock::new();
+
+/// Register the native `spclient`-backed Spotify catalogue provider. Idempotent.
+pub fn set_catalogue_provider(provider: Arc<dyn SpotifyCatalogueProvider>) {
+    let _ = CATALOGUE_PROVIDER.set(provider);
+}
+
+// ================================================================================================
 // Public API
 // ================================================================================================
 
 pub async fn get_track(id: &str, track_ref: ReferenceType) -> SoundomeResult<Track> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_track(id, track_ref).await;
+    }
     let track: SpTrack = api_get(&format!("tracks/{id}"), &[("market", MARKET)]).await?;
     Ok(map_track(&track, None, track_ref))
 }
@@ -493,6 +538,9 @@ pub async fn search_tracks(
 }
 
 pub async fn get_playlist(id: &str, source_url: &str) -> SoundomeResult<Playlist> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_playlist(id, source_url).await;
+    }
     // `fields` keeps the payload tiny and dodges rspotify's historical panic on
     // playlists that omit `tracks`.
     let meta: SpPlaylistMeta =
@@ -511,6 +559,9 @@ pub async fn get_playlist_tracks(
     id: &str,
     track_ref: ReferenceType,
 ) -> SoundomeResult<Vec<PlaylistTrack>> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_playlist_tracks(id, track_ref).await;
+    }
     let mut all = Vec::new();
     let mut offset: u32 = 0;
     let limit: u32 = 50;
@@ -543,11 +594,17 @@ pub async fn get_playlist_tracks(
 }
 
 pub async fn get_artist(id: &str) -> SoundomeResult<Artist> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_artist(id).await;
+    }
     let artist: SpArtist = api_get(&format!("artists/{id}"), &[]).await?;
     Ok(map_artist(&artist))
 }
 
 pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundomeResult<Vec<Track>> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_artist_tracks(id, track_ref).await;
+    }
     let mut all = Vec::new();
     let mut offset: u32 = 0;
     let limit: u32 = 50;
@@ -625,6 +682,9 @@ pub async fn artist_icon(name: &str) -> Option<String> {
 }
 
 pub async fn get_album(id: &str) -> SoundomeResult<Album> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_album(id).await;
+    }
     let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
     Ok(map_album(&album))
 }
@@ -645,6 +705,9 @@ pub async fn search_albums(query: &str, limit: u32) -> SoundomeResult<Vec<Album>
 }
 
 pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundomeResult<Vec<Track>> {
+    if let Some(provider) = CATALOGUE_PROVIDER.get() {
+        return provider.get_album_tracks(id, track_ref).await;
+    }
     // Album context (tracks from the listing omit their own album field).
     let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
 

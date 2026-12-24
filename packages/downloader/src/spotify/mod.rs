@@ -12,10 +12,12 @@
 //! with backoff.
 
 pub mod auth;
+mod metadata;
 
 use std::{
     io::{Seek, SeekFrom},
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -53,6 +55,31 @@ const BYTES_PER_SECOND: usize = 320 * 1024 / 8;
 /// channel and lets it recover.
 const MAX_ATTEMPTS: usize = 4;
 const RETRY_BACKOFF_SECS: [u64; 3] = [5, 15, 30];
+
+/// Session-scoped circuit-breaker for direct Spotify audio downloads.
+///
+/// Accounts affected by Spotify's legacy DRM cutoff (`librespot#1649`) refuse
+/// every `audio_key` request with `error audio key 0 1` while `spclient`
+/// metadata still works. Once a track exhausts all retries with an audio-key
+/// error, this flag disables direct Spotify audio for the remainder of the
+/// session (until reconnect/restart) so subsequent tracks go straight to
+/// YouTube / YT Music without wasting 50s per track.
+static AUDIO_KEY_DISABLED: AtomicBool = AtomicBool::new(false);
+
+/// Returns `true` when direct Spotify audio downloads are not currently tripped
+/// by the audio-key circuit-breaker.
+pub fn is_audio_available() -> bool {
+    !AUDIO_KEY_DISABLED.load(Ordering::Relaxed)
+}
+
+/// Reset the audio-key circuit-breaker (called on Spotify login/disconnect).
+pub fn reset_audio_circuit_breaker() {
+    AUDIO_KEY_DISABLED.store(false, Ordering::Relaxed);
+}
+
+fn is_audio_key_error(e: &Error) -> bool {
+    e.to_string().to_lowercase().contains("audio key")
+}
 
 pub struct Spotify;
 
@@ -228,6 +255,22 @@ pub fn register_liked_provider() {
     fetcher::spotify::session::set_liked_provider(Box::new(|| Box::pin(liked_tracks())));
 }
 
+/// Register the native `librespot-metadata` (`spclient`) catalogue provider so
+/// playlist, track, album, and artist reads bypass the rate-limited Web API.
+pub fn register_catalogue_provider() {
+    fetcher::spotify::webapi::set_catalogue_provider(std::sync::Arc::new(
+        metadata::LibrespotCatalogueProvider,
+    ));
+}
+
+/// Register all librespot-backed Spotify hooks (Web API token minter, native
+/// Liked Songs collection, and native catalogue provider) with `fetcher`.
+pub fn register_providers() {
+    auth::register_token_minter();
+    register_liked_provider();
+    register_catalogue_provider();
+}
+
 #[async_trait]
 impl Provider for Spotify {
     /// The provider *is* the Spotify track: no matching is needed, so this just
@@ -252,6 +295,14 @@ impl Provider for Spotify {
         file_name: &str,
         base_library_dir: PathBuf,
     ) -> SoundomeResult<PathBuf> {
+        if !is_audio_available() {
+            return Err(Error::Custom(
+                "Spotify direct audio is disabled for this session after persistent audio-key \
+                 refusals (librespot#1649)"
+                    .to_string(),
+            ));
+        }
+
         let track_id = extract_track_id(url)?;
         let spotify_id = SpotifyId::from_base62(&track_id)
             .map_err(|e| Error::Custom(format!("invalid Spotify track id '{track_id}': {e:?}")))?;
@@ -285,7 +336,17 @@ impl Provider for Spotify {
                     );
                     tokio::time::sleep(Duration::from_secs(wait)).await;
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    if attempt == MAX_ATTEMPTS && is_audio_key_error(&e) {
+                        AUDIO_KEY_DISABLED.store(true, Ordering::Relaxed);
+                        tracing::warn!(
+                            "Spotify audio key refused after {MAX_ATTEMPTS} attempts for '{track_id}' \
+                             (likely librespot#1649). Disabling direct Spotify audio for this session; \
+                             subsequent tracks will go straight to YouTube / YT Music."
+                        );
+                    }
+                    return Err(e);
+                }
             }
         }
         unreachable!("retry loop returns on success or on the final attempt's error")

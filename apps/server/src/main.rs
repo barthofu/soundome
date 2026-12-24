@@ -147,6 +147,10 @@ fn rocket() -> _ {
 
     tracing::info!("Starting server...");
 
+    // Wire librespot-backed Spotify providers (token minter, native Liked Songs,
+    // and native spclient catalogue reads) into `fetcher`.
+    downloader::spotify::register_providers();
+
     // Resolve (and, if configured, download) the yt-dlp binary to use.
     // This performs network I/O, so it needs a tokio runtime. `#[launch]`'s
     // generated `main()` calls this function synchronously *before* Rocket's

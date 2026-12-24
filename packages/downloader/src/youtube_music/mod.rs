@@ -33,7 +33,10 @@ impl YoutubeMusic {
         // For now, we document this limitation.
         if let Some(proxy) = Config::get().proxy.as_ref() {
             if proxy.enabled {
-                tracing::warn!("Proxy configuration for YouTube Music downloader is not yet supported by the rustypipe library. Consider setting HTTP_PROXY environment variable.");
+                static YTM_PROXY_WARN_ONCE: std::sync::Once = std::sync::Once::new();
+                YTM_PROXY_WARN_ONCE.call_once(|| {
+                    tracing::warn!("Proxy configuration for YouTube Music downloader is not yet supported by the rustypipe library. Consider setting HTTP_PROXY environment variable.");
+                });
             }
         }
 

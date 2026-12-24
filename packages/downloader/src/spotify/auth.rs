@@ -211,6 +211,7 @@ pub async fn complete_login(redirect: &str) -> SoundomeResult<String> {
 
     let username = finish_login(&code, &pending.verifier).await?;
     let _ = std::fs::remove_file(pending_path());
+    super::reset_audio_circuit_breaker();
     Ok(username)
 }
 
@@ -421,6 +422,8 @@ pub fn clear() -> SoundomeResult<()> {
             session.shutdown();
         }
     }
+
+    super::reset_audio_circuit_breaker();
 
     match std::fs::remove_dir_all(cache_dir()) {
         Ok(()) => Ok(()),

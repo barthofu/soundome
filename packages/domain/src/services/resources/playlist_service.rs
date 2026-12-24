@@ -84,12 +84,31 @@ impl PlaylistService {
         if let Some(url) = &playlist.source_url {
             if let Some(existing) = self.get_by_source_url(conn, url) {
                 let id = existing.id.expect("persisted playlist must have an id");
-                // Preserve previously known ownership when a source omits it on
-                // a later sync, but refresh it whenever the platform provides it.
+                // Refresh name whenever the fetch returned a real title (not
+                // empty and not the URL fallback used when metadata fetch fails).
+                let incoming_name = playlist.name.trim();
+                let name = if !incoming_name.is_empty() && incoming_name != url {
+                    incoming_name.to_string()
+                } else {
+                    existing.name.clone()
+                };
+                // Preserve previously known ownership/cover when a source omits
+                // them on a later sync, but refresh whenever provided.
                 let owner = playlist.owner.clone().or(existing.owner.clone());
-                self.playlist_repo
-                    .update_sync_metadata(conn, id, owner.as_deref())?;
-                return Ok(shared::models::Playlist { owner, ..existing });
+                let cover = playlist.cover.clone().or(existing.cover.clone());
+                self.playlist_repo.update_sync_metadata(
+                    conn,
+                    id,
+                    &name,
+                    owner.as_deref(),
+                    cover.as_deref(),
+                )?;
+                return Ok(shared::models::Playlist {
+                    name,
+                    owner,
+                    cover,
+                    ..existing
+                });
             }
         }
         self.playlist_repo.create(conn, playlist)

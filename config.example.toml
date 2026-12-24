@@ -312,6 +312,12 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 # ENV: SOUNDOME__DOWNLOADER__UPGRADE_BITRATE_MARGIN
 # upgrade_bitrate_margin = 1.15
 
+# Try direct Spotify audio download via librespot before falling back to
+# YouTube / YT Music. Set to false to keep Spotify connected for metadata and
+# playlists while downloading audio directly from YouTube (e.g. librespot#1649).
+# ENV: SOUNDOME__DOWNLOADER__PREFER_SPOTIFY_AUDIO
+# prefer_spotify_audio = true
+
 # Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
 # audio (librespot) is not connected or fails (e.g. librespot#1649).
 # ENV: SOUNDOME__DOWNLOADER__ALLOW_YOUTUBE_FOR_SPOTIFY

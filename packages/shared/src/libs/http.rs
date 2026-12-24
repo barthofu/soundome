@@ -148,7 +148,10 @@ impl HttpClientBuilder {
 
             if let Some(cfg) = proxy_config {
                 if cfg.no_proxy.is_some() {
-                    tracing::warn!("no_proxy configuration is not fully supported by reqwest. Use NO_PROXY environment variable or check domains manually.");
+                    static NO_PROXY_WARN_ONCE: std::sync::Once = std::sync::Once::new();
+                    NO_PROXY_WARN_ONCE.call_once(|| {
+                        tracing::warn!("no_proxy configuration is not fully supported by reqwest. Use NO_PROXY environment variable or check domains manually.");
+                    });
                 }
             }
         }

@@ -2560,9 +2560,16 @@ impl DownloadService {
             tagger::enricher::get_best_match_from_track(track).await
         };
 
-        // Fallback AI cleanup for non-SoundCloud tracks (e.g. YouTube uploads or
-        // noisy local files) when the first enrichment pass finds nothing at all.
-        if matches!(best_match, Match::None) && track.get_source_platform() != Platform::SoundCloud
+        // Fallback AI cleanup for noisy non-catalogue sources (e.g. YouTube
+        // uploads or untagged local files) when the first enrichment pass finds
+        // nothing at all. Skip SoundCloud (already cleaned at fetch time) and
+        // Spotify (structured catalogue metadata; running the SoundCloud AI
+        // prompt on it wastes time and risks altering clean titles/artists).
+        if matches!(best_match, Match::None)
+            && !matches!(
+                track.get_source_platform(),
+                Platform::SoundCloud | Platform::Spotify
+            )
         {
             if let Ok(true) = fetcher::clean_single_track_with_ai(track).await {
                 best_match = if for_ingest {
@@ -2621,6 +2628,17 @@ impl DownloadService {
             // source so cleaner metadata (e.g. artist names) always replaces noisy source data.
             track.transpose_metadata_from_source(&matched_track);
             Ok((false, None)) // no need to validate
+        } else if track.get_source_platform() == Platform::Spotify {
+            // Spotify already carries authoritative catalogue metadata (title,
+            // artists, album, release date, cover, track/disc numbers, ISRC).
+            // Missing or partial MusicBrainz coverage should not block Spotify
+            // imports in manual validation; post-download checks (e.g. YouTube
+            // fallback duration mismatch) still apply independently.
+            tracing::info!(
+                "No exact MusicBrainz match for Spotify track '{}'; keeping Spotify catalogue metadata",
+                track.display()
+            );
+            Ok((false, None))
         } else if let Match::Partial(matched_track) = best_match {
             // Partial match: keep current (source) metadata, but attach MusicBrainz IDs/URLs for later review.
             // Do NOT transpose album data from partial match to avoid introducing incorrect album info.

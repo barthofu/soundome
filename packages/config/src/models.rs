@@ -433,6 +433,15 @@ pub struct DownloaderConfig {
     #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
     pub upgrade_bitrate_margin: f32,
 
+    /// Try direct Spotify audio download via librespot before falling back to
+    /// YouTube / YT Music. Set to `false` to use the connected Spotify session
+    /// for metadata/playlists only and download audio straight from YouTube
+    /// (useful for accounts affected by `librespot#1649` audio-key refusals).
+    /// Defaults to `true`.
+    /// ENV: SOUNDOME__DOWNLOADER__PREFER_SPOTIFY_AUDIO
+    #[serde(default = "DownloaderConfig::default_prefer_spotify_audio")]
+    pub prefer_spotify_audio: bool,
+
     /// Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
     /// audio (librespot) is unavailable or fails (e.g. librespot#1649).
     /// Defaults to `true`.
@@ -459,6 +468,7 @@ impl Default for DownloaderConfig {
             prefer_original: Self::default_prefer_original(),
             upgrade_existing: Self::default_upgrade_existing(),
             upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
+            prefer_spotify_audio: Self::default_prefer_spotify_audio(),
             allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),
             youtube_require_256k: false,
             cookies_file: None,
@@ -481,6 +491,9 @@ impl DownloaderConfig {
     }
     fn default_upgrade_bitrate_margin() -> f32 {
         1.15
+    }
+    fn default_prefer_spotify_audio() -> bool {
+        true
     }
     fn default_allow_youtube_for_spotify() -> bool {
         true

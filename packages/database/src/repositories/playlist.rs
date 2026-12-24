@@ -82,12 +82,16 @@ impl PlaylistRepository for DieselPlaylistRepository {
         &self,
         conn: &mut SqliteConnection,
         id: i32,
+        name: &str,
         owner: Option<&str>,
+        cover: Option<&str>,
     ) -> SoundomeResult<()> {
         diesel::update(schema::playlist::table.filter(schema::playlist::id.eq(id)))
             .set((
                 schema::playlist::last_sync.eq(Some(chrono::Utc::now().naive_utc())),
+                schema::playlist::name.eq(name),
                 schema::playlist::owner.eq(owner),
+                schema::playlist::cover.eq(cover),
             ))
             .execute(conn)
             .map_err(map_error)?;
