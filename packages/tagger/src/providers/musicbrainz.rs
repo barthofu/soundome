@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use chrono::Datelike;
+use musicbrainz_rs::client::MusicBrainzClient;
 use musicbrainz_rs::entity::recording::RecordingSearchQuery;
 use musicbrainz_rs::entity::release::ReleaseStatus;
 use musicbrainz_rs::entity::release_group::{ReleaseGroupPrimaryType, ReleaseGroupSecondaryType};
@@ -22,8 +23,26 @@ use crate::TagProvider;
 const MB_MIN_INTERVAL: Duration = Duration::from_millis(1100);
 const MB_MAX_ATTEMPTS: usize = 3;
 const MB_RETRY_BACKOFF_MS: [u64; 2] = [1500, 3000];
+const MB_USER_AGENT: &str = concat!(
+    "Soundome/",
+    env!("CARGO_PKG_VERSION"),
+    " ( https://github.com/soundome/soundome )"
+);
 
 static MB_RATE_LIMIT: OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = OnceLock::new();
+static MB_CLIENT: OnceLock<MusicBrainzClient> = OnceLock::new();
+
+fn mb_client() -> &'static MusicBrainzClient {
+    MB_CLIENT.get_or_init(|| {
+        let mut client = MusicBrainzClient::default();
+        client.musicbrainz_url = "https://musicbrainz.org/ws/2".to_string();
+        client.max_retries = 3;
+        if let Err(err) = client.set_user_agent(MB_USER_AGENT) {
+            tracing::warn!("Failed to set MusicBrainz User-Agent: {err}");
+        }
+        client
+    })
+}
 
 async fn throttle_musicbrainz() {
     let mutex = MB_RATE_LIMIT.get_or_init(|| tokio::sync::Mutex::new(None));
@@ -38,9 +57,13 @@ async fn throttle_musicbrainz() {
 }
 
 async fn search_recordings_with_retry(query: String) -> Vec<Recording> {
+    let client = mb_client();
     for attempt in 1..=MB_MAX_ATTEMPTS {
         throttle_musicbrainz().await;
-        match Recording::search(query.clone()).execute().await {
+        match Recording::search(query.clone())
+            .execute_with_client(client)
+            .await
+        {
             Ok(res) => return res.entities,
             Err(err) if attempt < MB_MAX_ATTEMPTS => {
                 let wait_ms = MB_RETRY_BACKOFF_MS[attempt - 1];
@@ -72,7 +95,6 @@ impl MusicBrainz {
     const ISRC_SANITY_THRESHOLD: f64 = 0.55;
 
     pub fn new() -> Self {
-        // TODO: will be possible when musicbrainz_rs v0.12.0 is fixed (currently broken when building as dependency in this project)
         Self {}
     }
 
@@ -135,6 +157,7 @@ impl MusicBrainz {
         mbid: &str,
         preferred_album: Option<&str>,
     ) -> Option<Track> {
+        let client = mb_client();
         for attempt in 1..=MB_MAX_ATTEMPTS {
             throttle_musicbrainz().await;
             let res = Recording::fetch()
@@ -145,7 +168,7 @@ impl MusicBrainz {
                 .with_tags()
                 .with_genres()
                 .with_isrcs()
-                .execute()
+                .execute_with_client(client)
                 .await;
             match res {
                 Ok(recording) => return Some(convert_to_track(&recording, preferred_album)),
