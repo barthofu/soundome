@@ -68,8 +68,9 @@
 
             # export PATH="/home/coder/.local/bin:$PATH"
 
-            # Been moved to .zshrc
-            # ssh -C -N -D 1080 vps.public || true &
+            if ! (echo >/dev/tcp/127.0.0.1/1080) 2>/dev/null; then
+              ssh -C -N -D 1080 vps.public >/dev/null 2>&1 &
+            fi
           '';
         };
       }

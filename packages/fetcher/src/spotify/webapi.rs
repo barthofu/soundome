@@ -12,6 +12,8 @@
 //! way; this module extends that to the catalogue endpoints.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
@@ -256,32 +258,205 @@ fn map_playlist_item(
 }
 
 // ================================================================================================
-// HTTP
+// HTTP & Rate Limiting
 // ================================================================================================
 
-async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundomeResult<T> {
-    let token = session::access_token().await?;
-    let client = HttpClientBuilder::get_reqwest_client()?;
+/// Minimum spacing between Web API requests to avoid burst 429s.
+const MIN_REQUEST_INTERVAL: Duration = Duration::from_millis(350);
+/// Maximum number of retries after an initial 429 rate-limit response.
+const MAX_RATE_LIMIT_RETRIES: usize = 4;
+/// Fallback delay when Spotify omits `Retry-After` on a transient 429.
+const DEFAULT_RETRY_AFTER_SECS: u64 = 2;
+/// Maximum single `Retry-After` delay we will wait inline during a request;
+/// Spotify's rolling rate-limit windows commonly ask for 30-60s. Longer delays
+/// open the fail-fast circuit-breaker instead of stalling workers.
+const MAX_INLINE_RETRY_AFTER_SECS: u64 = 120;
+/// Maximum cumulative time a single `api_get` call will spend waiting out 429s.
+const MAX_TOTAL_RETRY_WAIT_SECS: u64 = 180;
+/// Fallback cooldown when Spotify omits `Retry-After` on `QUOTA_EXCEEDED`.
+const DEFAULT_QUOTA_COOLDOWN_SECS: u64 = 60;
+/// Upper bound on circuit-breaker cooldowns (1 hour).
+const MAX_COOLDOWN_SECS: u64 = 3600;
 
-    let response = client
-        .get(format!("https://api.spotify.com/v1/{path}"))
-        .bearer_auth(token)
-        .query(query)
-        .send()
-        .await
-        .map_err(|e| Error::Network(format!("Spotify request /v1/{path} failed: {e}")))?;
+#[derive(Default)]
+struct RateLimitState {
+    last_request: Option<tokio::time::Instant>,
+    blocked_until: Option<tokio::time::Instant>,
+    blocked_reason: Option<String>,
+}
 
-    if !response.status().is_success() {
-        return Err(Error::NotFound(format!(
-            "Spotify /v1/{path} returned {}",
-            response.status()
-        )));
+static RATE_LIMIT_STATE: OnceLock<tokio::sync::Mutex<RateLimitState>> = OnceLock::new();
+
+fn rate_limit_state() -> &'static tokio::sync::Mutex<RateLimitState> {
+    RATE_LIMIT_STATE.get_or_init(|| tokio::sync::Mutex::new(RateLimitState::default()))
+}
+
+#[derive(Deserialize)]
+struct SpErrorEnvelope {
+    error: Option<SpErrorBody>,
+}
+
+#[derive(Deserialize)]
+struct SpErrorBody {
+    reason: Option<String>,
+}
+
+fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+fn parse_rate_limit_reason(body: &str) -> Option<String> {
+    serde_json::from_str::<SpErrorEnvelope>(body)
+        .ok()
+        .and_then(|env| env.error)
+        .and_then(|err| err.reason)
+}
+
+async fn acquire_request_slot(path: &str) -> SoundomeResult<()> {
+    let sleep_until = {
+        let mut state = rate_limit_state().lock().await;
+        let now = tokio::time::Instant::now();
+
+        if let Some(until) = state.blocked_until {
+            if until > now {
+                let remaining = until.saturating_duration_since(now).as_secs().max(1);
+                let reason = state.blocked_reason.as_deref().unwrap_or("rate limited");
+                return Err(Error::Network(format!(
+                    "Spotify /v1/{path} skipped: Web API circuit-breaker open for {remaining}s ({reason})"
+                )));
+            }
+            state.blocked_until = None;
+            state.blocked_reason = None;
+        }
+
+        let next_slot = match state.last_request {
+            Some(prev) => {
+                let earliest = prev + MIN_REQUEST_INTERVAL;
+                if earliest > now {
+                    earliest
+                } else {
+                    now
+                }
+            }
+            None => now,
+        };
+        state.last_request = Some(next_slot);
+        (next_slot > now).then_some(next_slot)
+    };
+
+    if let Some(deadline) = sleep_until {
+        tokio::time::sleep_until(deadline).await;
     }
 
-    response
-        .json::<T>()
-        .await
-        .map_err(|e| Error::Custom(format!("Unreadable Spotify response for /v1/{path}: {e}")))
+    Ok(())
+}
+
+async fn open_circuit_breaker(wait_secs: u64, reason: &str) -> u64 {
+    let clamped = wait_secs.clamp(1, MAX_COOLDOWN_SECS);
+    let until = tokio::time::Instant::now() + Duration::from_secs(clamped);
+    let mut state = rate_limit_state().lock().await;
+    let should_update = state.blocked_until.is_none_or(|prev| until > prev);
+    if should_update {
+        state.blocked_until = Some(until);
+        state.blocked_reason = Some(reason.to_string());
+    }
+    clamped
+}
+
+async fn push_throttle_until(wait_secs: u64) {
+    let resume_at = tokio::time::Instant::now() + Duration::from_secs(wait_secs);
+    let mut state = rate_limit_state().lock().await;
+    let should_update = state.last_request.is_none_or(|prev| resume_at > prev);
+    if should_update {
+        state.last_request = Some(resume_at);
+    }
+}
+
+async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundomeResult<T> {
+    let client = HttpClientBuilder::get_reqwest_client()?;
+    let mut total_waited_secs = 0u64;
+
+    for attempt in 0..=MAX_RATE_LIMIT_RETRIES {
+        acquire_request_slot(path).await?;
+        let token = session::access_token().await?;
+
+        let response = client
+            .get(format!("https://api.spotify.com/v1/{path}"))
+            .bearer_auth(token)
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| Error::Network(format!("Spotify request /v1/{path} failed: {e}")))?;
+
+        let status = response.status();
+        if status.as_u16() == 429 {
+            let retry_after = parse_retry_after(response.headers());
+            let body = response.text().await.unwrap_or_default();
+            let reason = parse_rate_limit_reason(&body);
+            let body_preview: String = body.chars().take(200).collect();
+
+            if reason.as_deref() == Some("QUOTA_EXCEEDED") {
+                let cooldown = open_circuit_breaker(
+                    retry_after.unwrap_or(DEFAULT_QUOTA_COOLDOWN_SECS),
+                    "QUOTA_EXCEEDED",
+                )
+                .await;
+                tracing::warn!(
+                    "Spotify /v1/{path} quota exceeded (429 QUOTA_EXCEEDED); pausing Web API calls for {cooldown}s (body: {body_preview})"
+                );
+                return Err(Error::Network(format!(
+                    "Spotify /v1/{path} quota exceeded (429), paused for {cooldown}s"
+                )));
+            }
+
+            let wait_secs = retry_after.unwrap_or(DEFAULT_RETRY_AFTER_SECS).max(1);
+            if wait_secs > MAX_INLINE_RETRY_AFTER_SECS {
+                let cooldown = open_circuit_breaker(wait_secs, "rate limit").await;
+                tracing::warn!(
+                    "Spotify /v1/{path} rate limited (429, retry-after={wait_secs}s > {MAX_INLINE_RETRY_AFTER_SECS}s); opening circuit-breaker for {cooldown}s (body: {body_preview})"
+                );
+                return Err(Error::Network(format!(
+                    "Spotify /v1/{path} rate limited (429), paused for {cooldown}s"
+                )));
+            }
+
+            total_waited_secs += wait_secs;
+            if attempt >= MAX_RATE_LIMIT_RETRIES || total_waited_secs > MAX_TOTAL_RETRY_WAIT_SECS {
+                let cooldown = open_circuit_breaker(wait_secs.max(30), "rate limit").await;
+                tracing::warn!(
+                    "Spotify /v1/{path} rate limited (429) after {attempt} retries ({total_waited_secs}s waited); pausing for {cooldown}s (body: {body_preview})"
+                );
+                return Err(Error::Network(format!(
+                    "Spotify /v1/{path} returned 429 Too Many Requests after retries"
+                )));
+            }
+
+            tracing::warn!(
+                "Spotify /v1/{path} rate limited (429), waiting {wait_secs}s (retry {}/{MAX_RATE_LIMIT_RETRIES}, body: {body_preview})",
+                attempt + 1
+            );
+            push_throttle_until(wait_secs).await;
+            tokio::time::sleep(Duration::from_secs(wait_secs)).await;
+            continue;
+        }
+
+        if !status.is_success() {
+            return Err(Error::NotFound(format!(
+                "Spotify /v1/{path} returned {status}"
+            )));
+        }
+
+        return response.json::<T>().await.map_err(|e| {
+            Error::Custom(format!("Unreadable Spotify response for /v1/{path}: {e}"))
+        });
+    }
+
+    Err(Error::Network(format!(
+        "Spotify /v1/{path} returned 429 Too Many Requests"
+    )))
 }
 
 // ================================================================================================
@@ -500,4 +675,42 @@ pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRes
     }
 
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn parse_retry_after_reads_valid_integer() {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_static(" 12 "));
+        assert_eq!(parse_retry_after(&headers), Some(12));
+    }
+
+    #[test]
+    fn parse_retry_after_ignores_missing_or_invalid() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(parse_retry_after(&headers), None);
+        headers.insert("retry-after", HeaderValue::from_static("soon"));
+        assert_eq!(parse_retry_after(&headers), None);
+    }
+
+    #[test]
+    fn parse_rate_limit_reason_detects_quota_exceeded() {
+        let body =
+            r#"{"error":{"status":429,"message":"Too many requests","reason":"QUOTA_EXCEEDED"}}"#;
+        assert_eq!(
+            parse_rate_limit_reason(body).as_deref(),
+            Some("QUOTA_EXCEEDED")
+        );
+    }
+
+    #[test]
+    fn parse_rate_limit_reason_handles_absent_reason_and_bad_json() {
+        let body = r#"{"error":{"status":429,"message":"Too many requests"}}"#;
+        assert_eq!(parse_rate_limit_reason(body), None);
+        assert_eq!(parse_rate_limit_reason("not json"), None);
+    }
 }
