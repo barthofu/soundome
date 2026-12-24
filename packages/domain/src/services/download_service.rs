@@ -2031,8 +2031,20 @@ impl DownloadService {
             let resolved = if staged.exists() || staged.is_absolute() {
                 staged
             } else {
-                let base = PathBuf::from(&Config::get().general.base_library_dir);
-                base.join(staged.strip_prefix(&base).unwrap_or(staged.as_path()))
+                let general = &Config::get().general;
+                let base = PathBuf::from(&general.base_library_dir);
+                let in_library = base.join(staged.strip_prefix(&base).unwrap_or(staged.as_path()));
+                if in_library.exists() {
+                    in_library
+                } else {
+                    let temp = PathBuf::from(&general.temp_download_dir);
+                    let in_temp = temp.join(staged.strip_prefix(&temp).unwrap_or(staged.as_path()));
+                    if in_temp.exists() {
+                        in_temp
+                    } else {
+                        in_library
+                    }
+                }
             };
             if !resolved.exists() {
                 return Err(Error::Custom(format!(
