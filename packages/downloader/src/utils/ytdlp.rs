@@ -249,17 +249,17 @@ fn build_download_args(
         // master fails with "requested format is not available" and the caller
         // propagates it. Otherwise fall back to 130k AAC (140), then the best
         // taggable audio, so tracks without a 256k master still download.
-        let selector = if config.youtube_require_256k {
-            "141-1/141-dashy/141"
+        if config.youtube_require_256k {
+            args.push("141-1/141-dashy/141".to_string());
+            args.push("--extractor-args".to_string());
+            args.push("youtube:formats=duplicate;player_client=web_music".to_string());
         } else {
-            "141-1/141-dashy/140-1/140-dashy/bestaudio[ext=m4a]/bestaudio[ext=mp3]"
-        };
-        args.push(selector.to_string());
-        args.push("--extractor-args".to_string());
-        args.push(
-            "youtube:formats=duplicate;player_client=web_music;webpage_client=web_music"
-                .to_string(),
-        );
+            args.push(
+                "141-1/141-dashy/140-1/140-dashy/bestaudio[ext=m4a]/bestaudio[ext=mp3]".to_string(),
+            );
+            args.push("--extractor-args".to_string());
+            args.push("youtube:formats=duplicate;player_client=default,web_music".to_string());
+        }
     } else {
         args.push(config.format_selector());
     }
