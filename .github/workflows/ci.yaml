@@ -53,8 +53,8 @@ jobs:
       # - name: Clippy
       #   run: cargo clippy --workspace --exclude openrouter_api --all-targets -- -D warnings
 
-      - name: Build
-        run: cargo build --workspace --release
+      - name: Check
+        run: cargo check --workspace --all-targets
 
       - name: Tests
         run: cargo test -q --workspace --exclude openrouter_api
@@ -97,4 +97,18 @@ jobs:
     with:
       ref: ${{ github.ref_name }}
       release_tag: ${{ github.ref_name }}
+    secrets: inherit
+
+  docker-develop:
+    name: Docker develop
+    needs:
+      - rust
+      - web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yaml
+    with:
+      ref: ${{ github.ref_name }}
     secrets: inherit

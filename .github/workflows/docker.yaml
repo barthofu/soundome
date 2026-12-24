@@ -79,22 +79,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # --- Manual dispatch: branch-sha only, no latest ---
-      - name: Derive test tags (manual)
-        id: meta-manual
-        if: github.event_name == 'workflow_dispatch'
+      # --- Non-release build (branch push or manual dispatch): no latest ---
+      - name: Derive branch Docker tags
+        id: meta-branch
+        if: inputs.release_tag == ''
+        shell: bash
         run: |
-          REF="${{ github.event.inputs.ref }}"
+          REF="${{ inputs.ref || github.event.inputs.ref }}"
           SHA=$(git rev-parse --short HEAD)
           # Sanitize ref for use as a Docker tag (replace / and other forbidden chars)
           SAFE_REF=$(echo "$REF" | sed 's/[^a-zA-Z0-9._-]/-/g')
-          echo "tags=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${SAFE_REF}-${SHA}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo 'tags<<EOF'
+            if [[ "${{ github.event_name }}" != 'workflow_dispatch' ]]; then
+              echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"$SAFE_REF"
+            fi
+            echo '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:'"${SAFE_REF}-${SHA}"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: ${{ inputs.release_tag != '' && steps.meta-release.outputs.tags || steps.meta-manual.outputs.tags }}
+          tags: ${{ inputs.release_tag != '' && steps.meta-release.outputs.tags || steps.meta-branch.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

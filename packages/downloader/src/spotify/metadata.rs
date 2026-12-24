@@ -90,7 +90,12 @@ fn format_release_date(date: SpDate) -> Option<String> {
     if year <= 0 {
         return None;
     }
-    Some(format!("{:04}-{:02}-{:02}", year, dt.month() as u8, dt.day()))
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        year,
+        dt.month() as u8,
+        dt.day()
+    ))
 }
 
 fn map_added_at(date: SpDate) -> Option<DateTime<Utc>> {
@@ -295,9 +300,7 @@ impl SpotifyCatalogueProvider for LibrespotCatalogueProvider {
             let album = match SpAlbum::get(&session, &album_uri).await {
                 Ok(album) => album,
                 Err(e) => {
-                    tracing::warn!(
-                        "Spotify spclient album metadata failed for artist '{id}': {e}"
-                    );
+                    tracing::warn!("Spotify spclient album metadata failed for artist '{id}': {e}");
                     continue;
                 }
             };
