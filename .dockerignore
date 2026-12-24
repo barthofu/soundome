@@ -5,7 +5,13 @@ data/
 .direnv/
 .editorconfig
 .gitignore
-README.md
+*.md
+docs/
+.github/
+.vscode/
+.codegraph/
+.env*
+ingest/
 library/
 temp/
 

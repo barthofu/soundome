@@ -105,5 +105,7 @@ jobs:
           context: .
           push: true
           tags: ${{ inputs.release_tag != '' && steps.meta-release.outputs.tags || steps.meta-branch.outputs.tags }}
+          build-args: |
+            CARGO_PROFILE_RELEASE_LTO=${{ inputs.release_tag != '' && 'true' || 'thin' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
