@@ -327,9 +327,18 @@ ingest_metadata_providers = ["spotify", "musicbrainz", "bandcamp"]
 # ENV: SOUNDOME__DOWNLOADER__YOUTUBE_REQUIRE_256K
 # youtube_require_256k = false
 
-# Path to a Netscape-format cookies file passed to yt-dlp --cookies.
+# Path to a Netscape-format cookies file passed to yt-dlp --cookies when no
+# platform-specific cookies file is set.
 # ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
 # cookies_file = "./data/cookies.txt"
+
+# Platform-specific cookies files (override cookies_file for that platform).
+# youtube_cookies_file is useful for age-restricted or Premium YouTube videos
+# without overriding SoundCloud OAuth tokens stored in soundcloud_cookies.txt.
+# ENV: SOUNDOME__DOWNLOADER__YOUTUBE_COOKIES_FILE
+# youtube_cookies_file = "./data/youtube_cookies.txt"
+# ENV: SOUNDOME__DOWNLOADER__SOUNDCLOUD_COOKIES_FILE
+# soundcloud_cookies_file = "./data/soundcloud_cookies.txt"
 
 # [downloader.ytdlp]
 

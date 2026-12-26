@@ -84,14 +84,14 @@ There is no OAuth flow to offer. SoundCloud stopped issuing API credentials to n
 3. Copy the value of the `oauth_token` cookie.
 4. In Soundome, open **Tools**, then the **Providers** tab, paste the value, and click **Connect**.
 
-Soundome verifies the token against SoundCloud before storing it, so a bad paste fails immediately rather than silently degrading later downloads. The token is written to `soundcloud_cookies.txt` next to the database, with owner-only permissions, and passed to yt-dlp as `--cookies` on every download.
+Soundome verifies the token against SoundCloud before storing it, so a bad paste fails immediately rather than silently degrading later downloads. The token is written to `soundcloud_cookies.txt` next to the database, with owner-only permissions, and passed to yt-dlp as `--cookies` for SoundCloud downloads.
 
 The connection state is re-verified on each visit to the Providers tab. If you log out of that browser session, SoundCloud invalidates the token and the card shows as disconnected again.
 
 **Notes and limits:**
 
 - Availability of a lossless original is per track. It depends on the uploader enabling downloads and on the track still having downloads left, so connecting raises the ceiling rather than guaranteeing FLAC.
-- An explicit `downloader.cookies_file` in `config.toml` takes precedence. Set it when you want to supply a full browser cookie jar instead.
+- An explicit `downloader.soundcloud_cookies_file` (or the shared `downloader.cookies_file`) in `config.toml` takes precedence for SoundCloud. Use `downloader.youtube_cookies_file` when you want separate YouTube cookies without overriding `soundcloud_cookies.txt`.
 - The token is a live session credential. Treat the file like a password and keep it out of version control.
 
 ## Syncing your likes

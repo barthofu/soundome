@@ -37,13 +37,30 @@ impl Config {
             .join("soundcloud_cookies.txt")
     }
 
-    /// The file to hand yt-dlp via `--cookies`, if any.
+    /// The file to hand yt-dlp via `--cookies` for YouTube downloads, if any.
     ///
-    /// An explicit `downloader.cookies_file` always wins: an operator who
-    /// mounted a full browser cookie jar should not have it silently replaced
-    /// by a token pasted into the UI.
-    pub fn resolved_cookies_file(&self) -> Option<PathBuf> {
-        if let Some(explicit) = self.downloader.cookies_file.as_deref() {
+    /// Uses `downloader.youtube_cookies_file` when set, falling back to the
+    /// shared `downloader.cookies_file`. Never falls back to SoundCloud's
+    /// `soundcloud_cookies.txt`.
+    pub fn resolved_youtube_cookies_file(&self) -> Option<PathBuf> {
+        self.downloader
+            .youtube_cookies_file
+            .as_deref()
+            .or(self.downloader.cookies_file.as_deref())
+            .map(PathBuf::from)
+    }
+
+    /// The file to hand yt-dlp via `--cookies` for SoundCloud downloads, if any.
+    ///
+    /// Precedence: `downloader.soundcloud_cookies_file` ->
+    /// `downloader.cookies_file` -> UI-stored `soundcloud_cookies.txt`.
+    pub fn resolved_soundcloud_cookies_file(&self) -> Option<PathBuf> {
+        if let Some(explicit) = self
+            .downloader
+            .soundcloud_cookies_file
+            .as_deref()
+            .or(self.downloader.cookies_file.as_deref())
+        {
             return Some(PathBuf::from(explicit));
         }
         let stored = self.soundcloud_cookies_path();
@@ -454,9 +471,21 @@ pub struct DownloaderConfig {
     #[serde(default)]
     pub youtube_require_256k: bool,
 
-    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`.
+    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`
+    /// when no platform-specific cookies file is configured.
     /// ENV: SOUNDOME__DOWNLOADER__COOKIES_FILE
     pub cookies_file: Option<String>,
+
+    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`
+    /// for YouTube / YT Music downloads (overrides `cookies_file`).
+    /// ENV: SOUNDOME__DOWNLOADER__YOUTUBE_COOKIES_FILE
+    pub youtube_cookies_file: Option<String>,
+
+    /// Path to a Netscape-format cookies file passed to yt-dlp `--cookies`
+    /// for SoundCloud downloads (overrides `cookies_file` and the UI-stored
+    /// `soundcloud_cookies.txt`).
+    /// ENV: SOUNDOME__DOWNLOADER__SOUNDCLOUD_COOKIES_FILE
+    pub soundcloud_cookies_file: Option<String>,
 }
 
 impl Default for DownloaderConfig {
@@ -472,6 +501,8 @@ impl Default for DownloaderConfig {
             allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),
             youtube_require_256k: false,
             cookies_file: None,
+            youtube_cookies_file: None,
+            soundcloud_cookies_file: None,
         }
     }
 }

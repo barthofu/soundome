@@ -37,7 +37,11 @@ pub async fn download_with_ytdlp(
     let config = Config::get();
     // Resolved per download, not cached: the user can connect or disconnect
     // SoundCloud from the UI while the server is running.
-    let cookies = config.resolved_cookies_file();
+    let cookies = if youtube {
+        config.resolved_youtube_cookies_file()
+    } else {
+        config.resolved_soundcloud_cookies_file()
+    };
     let stdout = run_ytdlp_with_retry(|| {
         build_download_args(
             url,
@@ -129,7 +133,12 @@ pub struct AvailableQuality {
 /// re-fetching when the source now offers something better.
 pub async fn probe_available_quality(url: &str) -> SoundomeResult<AvailableQuality> {
     let config = Config::get();
-    let cookies = config.resolved_cookies_file();
+    let is_youtube = url.contains("youtube.com") || url.contains("youtu.be");
+    let cookies = if is_youtube {
+        config.resolved_youtube_cookies_file()
+    } else {
+        config.resolved_soundcloud_cookies_file()
+    };
 
     let stdout = run_ytdlp_with_retry(|| {
         let mut args = vec![
