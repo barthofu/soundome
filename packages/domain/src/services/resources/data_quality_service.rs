@@ -787,7 +787,10 @@ fn remote_audit_supported(job: &RemoteAuditJob) -> bool {
         (Platform::SoundCloud, DataQualityEntityType::Artist)
         | (Platform::SoundCloud, DataQualityEntityType::Track) => true,
         (Platform::Youtube, _) | (Platform::SoundCloud, _) => false,
-        (Platform::Bandcamp, _) | (Platform::Unknown, _) => false,
+        (Platform::Bandcamp, _)
+        | (Platform::Soulseek, _)
+        | (Platform::Deemix, _)
+        | (Platform::Unknown, _) => false,
     }
 }
 
