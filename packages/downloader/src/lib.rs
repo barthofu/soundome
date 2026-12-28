@@ -204,11 +204,11 @@ pub async fn test_provider(platform: Platform) -> SoundomeResult<String> {
         }
         Platform::Youtube | Platform::YoutubeMusic => {
             let ytdlp_path = shared::ytdlp_binary::path();
-            Ok(format!("yt-dlp binary configured at {}", ytdlp_path.display()))
+            Ok(format!("yt-dlp binary configured at {ytdlp_path}"))
         }
         Platform::SoundCloud => {
             let ytdlp_path = shared::ytdlp_binary::path();
-            Ok(format!("SoundCloud uses yt-dlp at {}", ytdlp_path.display()))
+            Ok(format!("SoundCloud uses yt-dlp at {ytdlp_path}"))
         }
         other => Err(Error::ProviderUnavailable(other.to_string())),
     }

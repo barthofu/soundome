@@ -2150,6 +2150,35 @@ impl DownloadService {
     // == Thumbnail-from-references (manual edit UI)
     // ============================================================================================
 
+    /// Resolve an artist's `icon` URL from its existing references (Spotify, SoundCloud,
+    /// YouTube Music) using a caller-supplied `Fetcher`, returning `None` when no
+    /// reference resolves to an image.
+    async fn resolve_artist_icon_from_references(
+        fetcher: &Fetcher,
+        artist: &Artist,
+    ) -> Option<String> {
+        for reference in &artist.references {
+            let Some(url) = reference.external_url.as_deref() else {
+                continue;
+            };
+            if !Fetcher::is_valid_artist_url(url) {
+                continue;
+            }
+            match fetcher.get_artist_from_url(url).await {
+                Ok(fetched) if fetched.icon.is_some() => {
+                    return fetched.icon;
+                }
+                Ok(_) => {}
+                Err(e) => tracing::debug!(
+                    "resolve_artist_icon_from_references: reference {} did not resolve: {}",
+                    url,
+                    e
+                ),
+            }
+        }
+        None
+    }
+
     /// Best-effort: resolve an artist's photo by re-querying whichever of its existing
     /// references point to a provider that exposes artist images (Spotify, SoundCloud,
     /// YouTube Music), then persist the first image found as the artist's `icon`.
@@ -2165,29 +2194,7 @@ impl DownloadService {
         let mut artist = self.artist_service.get_by_id(conn, artist_id)?;
         let fetcher = Fetcher::new().await;
 
-        let mut found_icon = None;
-        for reference in &artist.references {
-            let Some(url) = reference.external_url.as_deref() else {
-                continue;
-            };
-            if !Fetcher::is_valid_artist_url(url) {
-                continue;
-            }
-            match fetcher.get_artist_from_url(url).await {
-                Ok(fetched) if fetched.icon.is_some() => {
-                    found_icon = fetched.icon;
-                    break;
-                }
-                Ok(_) => {}
-                Err(e) => tracing::debug!(
-                    "fetch_artist_icon_from_references: reference {} did not resolve: {}",
-                    url,
-                    e
-                ),
-            }
-        }
-
-        let Some(icon) = found_icon else {
+        let Some(icon) = Self::resolve_artist_icon_from_references(&fetcher, &artist).await else {
             return Ok(None);
         };
 
@@ -3176,13 +3183,84 @@ impl DownloadService {
         self.save_track(conn, &track).await
     }
 
+    /// Best-effort: populate `icon` for any persisted artist on `track` (track or album
+    /// artists) that currently lacks an icon but has a resolvable artist reference URL
+    /// (e.g. Spotify artists created from track/playlist payloads where images are omitted).
+    async fn populate_missing_artist_icons(
+        &self,
+        conn: &mut SqliteConnection,
+        track: &mut Track,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        let mut candidates: Vec<(i32, Artist)> = Vec::new();
+
+        let album_artists = track
+            .album
+            .as_ref()
+            .map(|a| a.artists.as_slice())
+            .unwrap_or(&[]);
+
+        for artist in track.artists.iter().chain(album_artists.iter()) {
+            let Some(artist_id) = artist.id else {
+                continue;
+            };
+            if artist.icon.is_some() || !seen.insert(artist_id) {
+                continue;
+            }
+            let has_valid_ref = artist.references.iter().any(|r| {
+                r.external_url
+                    .as_deref()
+                    .is_some_and(Fetcher::is_valid_artist_url)
+            });
+            if has_valid_ref {
+                candidates.push((artist_id, artist.clone()));
+            }
+        }
+
+        if candidates.is_empty() {
+            return;
+        }
+
+        let fetcher = Fetcher::new().await;
+        for (artist_id, mut artist) in candidates {
+            let Some(icon) = Self::resolve_artist_icon_from_references(&fetcher, &artist).await
+            else {
+                continue;
+            };
+            artist.icon = Some(icon.clone());
+            if let Err(e) = self.artist_service.update(conn, artist_id, &artist) {
+                tracing::warn!(
+                    "Failed to persist resolved icon for artist {} ({}): {}",
+                    artist.name,
+                    artist_id,
+                    e
+                );
+                continue;
+            }
+            for a in &mut track.artists {
+                if a.id == Some(artist_id) {
+                    a.icon = Some(icon.clone());
+                }
+            }
+            if let Some(album) = track.album.as_mut() {
+                for a in &mut album.artists {
+                    if a.id == Some(artist_id) {
+                        a.icon = Some(icon.clone());
+                    }
+                }
+            }
+        }
+    }
+
     /// Save the track in the database
     async fn save_track(
         &self,
         conn: &mut SqliteConnection,
         track: &Track,
     ) -> SoundomeResult<Track> {
-        let inserted_track = self.track_service.create_or_update(conn, track)?;
+        let mut inserted_track = self.track_service.create_or_update(conn, track)?;
+        self.populate_missing_artist_icons(conn, &mut inserted_track)
+            .await;
         tracing::info!("Saved track in the database");
         Ok(inserted_track)
     }

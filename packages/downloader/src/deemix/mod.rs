@@ -14,10 +14,10 @@ use config::Config;
 use serde::{Deserialize, Serialize};
 use shared::{
     errors::Error,
-    libs::http::HttpClientBuilder,
+    http::HttpClientBuilder,
     models::{Platform, Reference, ReferenceType, Track},
     types::SoundomeResult,
-    utils::strings::similarity,
+    utils::string::{string_similarity, SimilarityAlgorithm},
 };
 
 use crate::Provider;
@@ -85,9 +85,10 @@ impl Deemix {
     }
 
     fn client() -> SoundomeResult<reqwest::Client> {
-        HttpClientBuilder::new()
+        HttpClientBuilder::get_reqwest_client_builder()?
             .timeout(Duration::from_secs(45))
             .build()
+            .map_err(|e| Error::Network(e.to_string()))
     }
 
     async fn get_json_with_query<T: for<'de> Deserialize<'de>>(
@@ -401,7 +402,11 @@ fn score_track(track: &Track, candidate: &DeemixTrack) -> Option<i64> {
         }
     }
 
-    let title_sim = similarity(&candidate.title.to_lowercase(), &track.title.to_lowercase());
+    let title_sim = string_similarity(
+        &candidate.title.to_lowercase(),
+        &track.title.to_lowercase(),
+        SimilarityAlgorithm::Smart,
+    );
     if title_sim < 0.50 {
         return None;
     }
@@ -414,7 +419,7 @@ fn score_track(track: &Track, candidate: &DeemixTrack) -> Option<i64> {
     let artist_sim = track
         .artists
         .iter()
-        .map(|a| similarity(&cand_artist, &a.name.to_lowercase()))
+        .map(|a| string_similarity(&cand_artist, &a.name.to_lowercase(), SimilarityAlgorithm::Smart))
         .fold(0.0_f64, f64::max);
 
     if !track.artists.is_empty() && artist_sim < 0.45 && title_sim < 0.80 {

@@ -11,10 +11,10 @@ use config::Config;
 use serde::{Deserialize, Serialize};
 use shared::{
     errors::Error,
-    libs::http::HttpClientBuilder,
+    http::HttpClientBuilder,
     models::{Platform, Reference, ReferenceType, Track},
     types::SoundomeResult,
-    utils::strings::similarity,
+    utils::string::{string_similarity, SimilarityAlgorithm},
 };
 
 use crate::Provider;
@@ -55,9 +55,10 @@ impl Slskd {
     }
 
     fn client() -> SoundomeResult<reqwest::Client> {
-        HttpClientBuilder::new()
+        HttpClientBuilder::get_reqwest_client_builder()?
             .timeout(Duration::from_secs(30))
             .build()
+            .map_err(|e| Error::Network(e.to_string()))
     }
 
     /// Verify connectivity and API key against `slskd`.
@@ -229,7 +230,11 @@ fn score_candidate(
 
     let stem = file_stem_name(&file.filename);
     let normalized_path = file.filename.replace('\\', "/").to_lowercase();
-    let title_sim = similarity(&stem.to_lowercase(), &track.title.to_lowercase());
+    let title_sim = string_similarity(
+        &stem.to_lowercase(),
+        &track.title.to_lowercase(),
+        SimilarityAlgorithm::Smart,
+    );
     let title_contains = normalized_path.contains(&track.title.to_lowercase());
     if title_sim < 0.45 && !title_contains {
         return None;
