@@ -48,7 +48,24 @@
   );
   let isPartialMatch = $derived(track.validation_reason === 'metadata_partial_match');
   let isDrmProtected = $derived(track.validation_reason === 'soundcloud_drm_protected');
-  let showsCandidates = $derived(isPartialMatch || isDrmProtected);
+  let isDurationMismatch = $derived(track.validation_reason === 'audio_duration_mismatch');
+  let isYoutubeFallback = $derived(isDrmProtected || isDurationMismatch);
+  let showsCandidates = $derived(isPartialMatch || isYoutubeFallback);
+
+  let explicitReason = $derived.by(() => {
+    const r = track.validation_reason;
+    if (!r || r === 'metadata_partial_match' || r === 'metadata_no_match') return null;
+    if (r === 'audio_duration_mismatch') {
+      return 'Audio duration mismatch: downloaded audio differs from expected duration by >10s.';
+    }
+    if (r === 'soundcloud_drm_protected') {
+      return 'SoundCloud DRM-protected: direct download blocked; pick a YouTube source.';
+    }
+    if (r === 'tag_conflict') {
+      return 'Tag conflict: embedded file tags diverge from database metadata.';
+    }
+    return `Validation required: ${r}`;
+  });
 
   // Keep edit fields in sync with the track.
   $effect(() => {
@@ -63,10 +80,10 @@
   });
 
   // Auto-load metadata candidates when the row nears the viewport (avoids firing
-  // a rate-limited MusicBrainz lookup for every pending track at once). DRM rows
-  // are skipped here; their expensive YouTube search loads on demand.
+  // a rate-limited MusicBrainz lookup for every pending track at once). YouTube
+  // candidate rows are skipped here; their expensive YouTube search loads on demand.
   $effect(() => {
-    if (!cardEl || !showsCandidates || isDrmProtected) return;
+    if (!cardEl || !showsCandidates || isYoutubeFallback) return;
     const io = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -113,7 +130,7 @@
     matchesLoading = true;
     matchesError = null;
     try {
-      matchCandidates = isDrmProtected
+      matchCandidates = isYoutubeFallback
         ? await getYoutubeCandidates(track.id)
         : await getMatchCandidates(track.id);
     } catch (e: unknown) {
@@ -180,7 +197,7 @@
   async function selectCandidate(candidate: MatchCandidateDto) {
     if (!onApprove) return;
     const patch: PatchValidationBody = {};
-    if (isDrmProtected) {
+    if (isYoutubeFallback) {
       const providerRef = candidate.references.find(
         (r) => r.ref_type === 'Provider' && r.external_url,
       );
@@ -296,6 +313,11 @@
             {#if dur(track.duration)}<span class="meta-data">{dur(track.duration)}</span>{/if}
           </div>
         {/if}
+        {#if explicitReason}
+          <p class="reason-note">
+            <i class="pxi pxi-square-alert" aria-hidden="true"></i>{explicitReason}
+          </p>
+        {/if}
       {/if}
     </div>
 
@@ -342,7 +364,7 @@
 
   {#if showsCandidates && !editing}
     <div class="cands">
-      {#if isDrmProtected && !matchesRequested}
+      {#if isYoutubeFallback && !matchesRequested}
         <button type="button" class="btn-secondary btn-sm" onclick={loadMatches}>
           <i class="pxi pxi-search" aria-hidden="true"></i>Find YouTube sources
         </button>
@@ -491,6 +513,21 @@
     font-size: 16px;
   }
   .row-error { margin: 10px 0 0 70px; }
+  .reason-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--error);
+    overflow-wrap: anywhere;
+  }
+  .reason-note .pxi {
+    flex-shrink: 0;
+    margin-top: 1px;
+    font-size: 14px;
+  }
 
   /* Candidates: indented under the title, flat rows split by hairlines. */
   .cands {

@@ -28,7 +28,11 @@
     tracks.filter((t) => t.validation_reason === 'metadata_no_match'),
   );
   let drmTracks = $derived(
-    tracks.filter((t) => t.validation_reason === 'soundcloud_drm_protected'),
+    tracks.filter(
+      (t) =>
+        t.validation_reason !== 'metadata_partial_match' &&
+        t.validation_reason !== 'metadata_no_match',
+    ),
   );
 
   // Active tab tracks
@@ -176,7 +180,7 @@
       {:else if activeTab === 'no_match'}
         No match was found automatically. Edit the metadata, then approve.
       {:else}
-        DRM-protected on SoundCloud. Pick the matching YouTube source to download.
+        Tracks with download or verification issues (DRM-protected, audio duration mismatch, or tag conflicts). Approve as-is, edit, or pick a matching YouTube source.
       {/if}
     </p>
 

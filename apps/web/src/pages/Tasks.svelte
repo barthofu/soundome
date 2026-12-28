@@ -138,6 +138,7 @@
     if (reason === 'soundcloud_drm_protected') return 'DRM protected';
     if (reason === 'metadata_partial_match') return 'partial metadata match';
     if (reason === 'metadata_no_match') return 'no metadata match';
+    if (reason === 'audio_duration_mismatch') return 'audio duration mismatch';
     return reason ?? 'needs review';
   }
 </script>
