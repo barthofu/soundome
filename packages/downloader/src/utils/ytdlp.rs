@@ -436,6 +436,14 @@ where
                 tokio::time::sleep(delay).await;
                 attempt += 1;
             }
+            Err(Error::ExitCode { stderr, .. }) if is_transient_error(&stderr) => {
+                let retry_after_secs = config::Config::get().downloader.provider_cooldown_secs;
+                return Err(Error::ProviderBusy {
+                    platform: "yt-dlp".to_string(),
+                    retry_after_secs,
+                    reason: stderr.lines().last().unwrap_or("rate limited").trim().to_string(),
+                });
+            }
             Err(err) => return Err(err),
         }
     }

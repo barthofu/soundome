@@ -107,6 +107,8 @@ pub enum Platform {
     YoutubeMusic,
     Youtube,
     Bandcamp,
+    Soulseek,
+    Deemix,
     Unknown,
 }
 
@@ -126,6 +128,8 @@ impl Platform {
             "youtubemusic" => Platform::YoutubeMusic,
             "youtube" => Platform::Youtube,
             "bandcamp" => Platform::Bandcamp,
+            "soulseek" | "slskd" => Platform::Soulseek,
+            "deemix" | "deezer" => Platform::Deemix,
             _ => Platform::Unknown,
         }
     }

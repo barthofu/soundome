@@ -486,6 +486,27 @@ pub struct DownloaderConfig {
     /// `soundcloud_cookies.txt`).
     /// ENV: SOUNDOME__DOWNLOADER__SOUNDCLOUD_COOKIES_FILE
     pub soundcloud_cookies_file: Option<String>,
+
+    /// Ordered list of download provider names to try when resolving audio
+    /// (e.g. for Spotify tracks or fallback chains).
+    /// Supported values: "slskd" (or "soulseek"), "spotify", "youtube_music", "youtube".
+    /// ENV: SOUNDOME__DOWNLOADER__PROVIDER_ORDER
+    #[serde(default = "DownloaderConfig::default_provider_order")]
+    pub provider_order: Vec<String>,
+
+    /// How long (in seconds) a provider is placed in cooldown after hitting a
+    /// rate-limit or bot-detection block (`Error::ProviderBusy`). Defaults to 900s (15 min).
+    /// ENV: SOUNDOME__DOWNLOADER__PROVIDER_COOLDOWN_SECS
+    #[serde(default = "DownloaderConfig::default_provider_cooldown_secs")]
+    pub provider_cooldown_secs: u64,
+
+    /// Optional Soulseek (slskd) provider configuration.
+    #[serde(default)]
+    pub slskd: SlskdConfig,
+
+    /// Optional deemix (Deezer) provider configuration.
+    #[serde(default)]
+    pub deemix: DeemixConfig,
 }
 
 impl Default for DownloaderConfig {
@@ -503,6 +524,10 @@ impl Default for DownloaderConfig {
             cookies_file: None,
             youtube_cookies_file: None,
             soundcloud_cookies_file: None,
+            provider_order: Self::default_provider_order(),
+            provider_cooldown_secs: Self::default_provider_cooldown_secs(),
+            slskd: SlskdConfig::default(),
+            deemix: DeemixConfig::default(),
         }
     }
 }
@@ -528,6 +553,18 @@ impl DownloaderConfig {
     }
     fn default_allow_youtube_for_spotify() -> bool {
         true
+    }
+    fn default_provider_order() -> Vec<String> {
+        vec![
+            "slskd".to_string(),
+            "deemix".to_string(),
+            "spotify".to_string(),
+            "youtube_music".to_string(),
+            "youtube".to_string(),
+        ]
+    }
+    fn default_provider_cooldown_secs() -> u64 {
+        900
     }
 
     /// True when the source codec is kept as-is (no re-encode).
@@ -593,4 +630,131 @@ pub struct YtDlpConfig {
     /// recommended: without it, a warning is logged and the download is used
     /// unverified.
     pub sha256: Option<String>,
+}
+
+/// Configuration for the Soulseek (`slskd`) download provider.
+///
+/// ENV: `SOUNDOME__DOWNLOADER__SLSKD__*`
+#[derive(Debug, Clone, Deserialize)]
+#[allow(unused)]
+pub struct SlskdConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base URL of the slskd instance, e.g. `"http://localhost:5030"`.
+    pub url: Option<String>,
+    /// API key configured in `slskd.yml` (`web.authentication.api_keys`).
+    pub api_key: Option<String>,
+    /// Directory where `slskd` writes completed downloads as seen by Soundome.
+    /// Used when `slskd` and Soundome share a filesystem / Docker volume.
+    pub download_dir: Option<String>,
+    /// Optional path prefix as seen by `slskd` (e.g. `"/downloads"`), mapped to
+    /// `local_path_prefix` on the Soundome host.
+    pub remote_path_prefix: Option<String>,
+    /// Local path prefix on the Soundome host corresponding to `remote_path_prefix`.
+    pub local_path_prefix: Option<String>,
+    /// Search timeout in seconds. Defaults to 15.
+    #[serde(default = "SlskdConfig::default_search_timeout_secs")]
+    pub search_timeout_secs: u64,
+    /// Transfer completion timeout in seconds. Defaults to 300.
+    #[serde(default = "SlskdConfig::default_download_timeout_secs")]
+    pub download_timeout_secs: u64,
+    /// Minimum accepted bitrate in kbps for lossy files (e.g. 256 or 320).
+    pub min_bitrate_kbps: Option<u32>,
+    /// Prefer lossless files (FLAC/WAV/AIFF/ALAC) over lossy ones. Defaults to `true`.
+    #[serde(default = "SlskdConfig::default_prefer_lossless")]
+    pub prefer_lossless: bool,
+}
+
+impl Default for SlskdConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: None,
+            api_key: None,
+            download_dir: None,
+            remote_path_prefix: None,
+            local_path_prefix: None,
+            search_timeout_secs: Self::default_search_timeout_secs(),
+            download_timeout_secs: Self::default_download_timeout_secs(),
+            min_bitrate_kbps: None,
+            prefer_lossless: Self::default_prefer_lossless(),
+        }
+    }
+}
+
+impl SlskdConfig {
+    fn default_search_timeout_secs() -> u64 {
+        15
+    }
+    fn default_download_timeout_secs() -> u64 {
+        300
+    }
+    fn default_prefer_lossless() -> bool {
+        true
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.enabled
+            && self.url.as_deref().is_some_and(|s| !s.trim().is_empty())
+            && self
+                .api_key
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    }
+}
+
+/// Configuration for the `deemix` (Deezer) download provider.
+///
+/// ENV: `SOUNDOME__DOWNLOADER__DEEMIX__*`
+#[derive(Debug, Clone, Deserialize)]
+#[allow(unused)]
+pub struct DeemixConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Base URL of the deemix instance, e.g. `"http://localhost:6595"`.
+    pub url: Option<String>,
+    /// Optional Deezer ARL token. When omitted, Soundome uses the session
+    /// already logged in on the deemix server (or its `singleUser.arl`).
+    pub arl: Option<String>,
+    /// Target Deezer bitrate code: `9` = FLAC (default), `3` = MP3 320, `1` = MP3 128.
+    #[serde(default = "DeemixConfig::default_bitrate")]
+    pub bitrate: u8,
+    /// Directory where `deemix` writes completed downloads as seen by Soundome.
+    pub download_dir: Option<String>,
+    /// Optional path prefix as seen by `deemix` (e.g. `"/downloads"`), mapped to
+    /// `local_path_prefix` on the Soundome host.
+    pub remote_path_prefix: Option<String>,
+    /// Local path prefix on the Soundome host corresponding to `remote_path_prefix`.
+    pub local_path_prefix: Option<String>,
+    /// Download completion timeout in seconds. Defaults to 180.
+    #[serde(default = "DeemixConfig::default_download_timeout_secs")]
+    pub download_timeout_secs: u64,
+}
+
+impl Default for DeemixConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: None,
+            arl: None,
+            bitrate: Self::default_bitrate(),
+            download_dir: None,
+            remote_path_prefix: None,
+            local_path_prefix: None,
+            download_timeout_secs: Self::default_download_timeout_secs(),
+        }
+    }
+}
+
+impl DeemixConfig {
+    fn default_bitrate() -> u8 {
+        9
+    }
+    fn default_download_timeout_secs() -> u64 {
+        180
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.enabled && self.url.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
 }

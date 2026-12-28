@@ -2722,62 +2722,15 @@ impl DownloadService {
         }
     }
 
-    /// Searches for the best download URL and downloads the track
-    ///
-    /// Returns the downloaded track with updated references and file_path
     /// Searches for the best download URL and downloads the track to the staging folder.
+    /// Uses `downloader::resolve_and_download` to follow `downloader.provider_order`
+    /// with automatic fallback and rate-limit cooldowns.
     /// The staging path is stored in `track.file_path`.
     async fn download_track(&self, track: &mut Track) -> SoundomeResult<PathBuf> {
-        // Get the best download URL
-        let provider_ref = downloader::search(track).await?;
-        tracing::info!(
-            "Found download URL from {:?}: {:?}",
-            provider_ref.platform,
-            provider_ref.external_url
-        );
-        track.references.push(provider_ref.clone());
-
         let staging_dir = PathBuf::from(&Config::get().general.temp_download_dir);
-        let source_ref = track
-            .get_source()
-            .ok_or(Error::Custom("track source not defined".to_string()))?;
-
-        // Download the track to staging; if librespot fails (e.g. librespot#1649 audio key error)
-        // and YouTube fallback is enabled, transparently fall back to YouTube/YT Music.
-        let file_path = match downloader::download(
-            &source_ref,
-            &provider_ref,
-            &staging_name(&track.title),
-            staging_dir.clone(),
-        )
-        .await
-        {
-            Ok(path) => path,
-            Err(e)
-                if source_ref.platform == Platform::Spotify
-                    && provider_ref.platform == Platform::Spotify
-                    && Config::get().downloader.allow_youtube_for_spotify =>
-            {
-                tracing::warn!(
-                    "Direct Spotify audio download failed for '{}': {}. Falling back to YouTube/YT Music.",
-                    track.display(),
-                    e
-                );
-                let fallback_ref = downloader::search_youtube_fallback(track).await?;
-                track
-                    .references
-                    .retain(|r| r.ref_type != ReferenceType::Provider);
-                track.references.push(fallback_ref.clone());
-                downloader::download(
-                    &source_ref,
-                    &fallback_ref,
-                    &staging_name(&track.title),
-                    staging_dir,
-                )
-                .await?
-            }
-            Err(e) => return Err(e),
-        };
+        let file_path =
+            downloader::resolve_and_download(track, &staging_name(&track.title), staging_dir)
+                .await?;
         tracing::info!("Downloaded track to staging: {:?}", file_path);
         track.file_path = file_path.clone().into();
 

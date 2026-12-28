@@ -1,3 +1,6 @@
+pub mod cooldown;
+pub mod deemix;
+pub mod slskd;
 pub mod soundcloud;
 pub mod spotify;
 mod utils;
@@ -7,12 +10,14 @@ pub mod youtube;
 pub mod youtube_music;
 
 use async_trait::async_trait;
+use serde::Serialize;
 use shared::{
     errors::Error,
     models::{Platform, Reference, ReferenceType, Track},
     types::SoundomeResult,
 };
 use std::path::PathBuf;
+use std::time::Duration;
 
 // this is the trait that all downloaders must implement
 #[async_trait]
@@ -113,8 +118,270 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
             external_id: source.external_id.clone(),
             external_url: source.external_url.clone(),
         }),
+        Platform::Soulseek => {
+            let s = slskd::Slskd::new();
+            s.search(track).await
+        }
+        Platform::Deemix => {
+            let d = deemix::Deemix::new();
+            d.search(track).await
+        }
         _ => Err(Error::Unknown),
     }
+}
+
+/// Snapshot of a download provider's availability and cooldown state.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderStatus {
+    pub id: String,
+    pub platform: Platform,
+    pub enabled: bool,
+    pub configured: bool,
+    pub priority: usize,
+    pub cooldown_remaining_secs: Option<u64>,
+}
+
+fn normalize_provider_platform(name: &str) -> Option<Platform> {
+    match name.trim().to_lowercase().replace('_', "").as_str() {
+        "slskd" | "soulseek" => Some(Platform::Soulseek),
+        "deemix" | "deezer" => Some(Platform::Deemix),
+        "spotify" => Some(Platform::Spotify),
+        "youtubemusic" => Some(Platform::YoutubeMusic),
+        "youtube" => Some(Platform::Youtube),
+        "soundcloud" => Some(Platform::SoundCloud),
+        _ => None,
+    }
+}
+
+fn is_provider_enabled_and_configured(platform: &Platform) -> (bool, bool) {
+    let dl_cfg = &config::Config::get().downloader;
+    match platform {
+        Platform::Soulseek => (dl_cfg.slskd.enabled, slskd::Slskd::is_configured()),
+        Platform::Deemix => (dl_cfg.deemix.enabled, deemix::Deemix::is_configured()),
+        Platform::Spotify => (
+            dl_cfg.prefer_spotify_audio,
+            dl_cfg.prefer_spotify_audio && spotify::auth::is_connected() && spotify::is_audio_available(),
+        ),
+        Platform::YoutubeMusic | Platform::Youtube => (true, true),
+        Platform::SoundCloud => (true, true),
+        _ => (false, false),
+    }
+}
+
+/// Return the ordered list of configured download providers and their cooldowns.
+pub fn provider_status() -> Vec<ProviderStatus> {
+    let dl_cfg = &config::Config::get().downloader;
+    dl_cfg
+        .provider_order
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, raw)| {
+            let platform = normalize_provider_platform(raw)?;
+            let (enabled, configured) = is_provider_enabled_and_configured(&platform);
+            Some(ProviderStatus {
+                id: raw.clone(),
+                cooldown_remaining_secs: cooldown::remaining_secs(&platform),
+                platform,
+                enabled,
+                configured,
+                priority: idx,
+            })
+        })
+        .collect()
+}
+
+/// Test connectivity for a specific download provider.
+pub async fn test_provider(platform: Platform) -> SoundomeResult<String> {
+    match platform {
+        Platform::Soulseek => slskd::Slskd::test_connection().await,
+        Platform::Deemix => deemix::Deemix::test_connection().await,
+        Platform::Spotify => {
+            if spotify::auth::is_connected() && spotify::is_audio_available() {
+                Ok("Spotify librespot session is connected".to_string())
+            } else {
+                Err(Error::ProviderUnavailable("Spotify audio".to_string()))
+            }
+        }
+        Platform::Youtube | Platform::YoutubeMusic => {
+            let ytdlp_path = shared::ytdlp_binary::path();
+            Ok(format!("yt-dlp binary configured at {}", ytdlp_path.display()))
+        }
+        Platform::SoundCloud => {
+            let ytdlp_path = shared::ytdlp_binary::path();
+            Ok(format!("SoundCloud uses yt-dlp at {}", ytdlp_path.display()))
+        }
+        other => Err(Error::ProviderUnavailable(other.to_string())),
+    }
+}
+
+fn record_busy_if_needed(platform: &Platform, err: &Error) {
+    if let Error::ProviderBusy {
+        retry_after_secs,
+        reason,
+        ..
+    } = err
+    {
+        let secs = if *retry_after_secs > 0 {
+            *retry_after_secs
+        } else {
+            config::Config::get().downloader.provider_cooldown_secs
+        };
+        tracing::warn!(
+            "Placing provider {:?} in cooldown for {}s: {}",
+            platform,
+            secs,
+            reason
+        );
+        cooldown::mark_busy(platform, Duration::from_secs(secs));
+    }
+}
+
+/// Search and download a track using `downloader.provider_order` with automatic
+/// fallback and cooldown handling (`Error::ProviderBusy`).
+///
+/// Updates `track.references` with the winning `ReferenceType::Provider` on success.
+pub async fn resolve_and_download(
+    track: &mut Track,
+    file_name: &str,
+    output_dir: PathBuf,
+) -> SoundomeResult<PathBuf> {
+    let source_ref = track
+        .get_source()
+        .ok_or_else(|| Error::Custom("track source not defined".to_string()))?;
+
+    let dl_cfg = &config::Config::get().downloader;
+
+    // Build candidate provider list in priority order.
+    let mut candidates: Vec<Platform> = Vec::new();
+    match source_ref.platform {
+        Platform::Spotify => {
+            for raw in &dl_cfg.provider_order {
+                let Some(p) = normalize_provider_platform(raw) else {
+                    continue;
+                };
+                if matches!(p, Platform::Youtube | Platform::YoutubeMusic)
+                    && !dl_cfg.allow_youtube_for_spotify
+                {
+                    continue;
+                }
+                let (_, configured) = is_provider_enabled_and_configured(&p);
+                if configured && !candidates.contains(&p) {
+                    candidates.push(p);
+                }
+            }
+        }
+        Platform::Youtube | Platform::YoutubeMusic | Platform::SoundCloud => {
+            // For direct-audio sources, try higher-priority external providers (slskd/deemix)
+            // first only if explicitly enabled & ranked above the direct source platform.
+            for raw in &dl_cfg.provider_order {
+                match normalize_provider_platform(raw) {
+                    Some(Platform::Soulseek) if slskd::Slskd::is_configured() => {
+                        candidates.push(Platform::Soulseek);
+                    }
+                    Some(Platform::Deemix) if deemix::Deemix::is_configured() => {
+                        candidates.push(Platform::Deemix);
+                    }
+                    Some(ref p) if p == &source_ref.platform => break,
+                    _ => {}
+                }
+            }
+            if !candidates.contains(&source_ref.platform) {
+                candidates.push(source_ref.platform.clone());
+            }
+        }
+        Platform::Deemix => {
+            if deemix::Deemix::is_configured() {
+                candidates.push(Platform::Deemix);
+            }
+        }
+        _ => return Err(Error::Unknown),
+    }
+
+    if candidates.is_empty() {
+        return Err(Error::ProviderUnavailable(format!(
+            "No download provider available for {:?}",
+            source_ref.platform
+        )));
+    }
+
+    let mut errors: Vec<String> = Vec::new();
+
+    for platform in candidates {
+        if let Some(rem) = cooldown::remaining_secs(&platform) {
+            let msg = format!("{:?} in cooldown ({rem}s remaining)", platform);
+            tracing::info!("Skipping {:?} for '{}': {}", platform, track.display(), msg);
+            errors.push(msg);
+            continue;
+        }
+
+        let provider_ref = match platform {
+            Platform::Soulseek => slskd::Slskd::new().search(track).await,
+            Platform::Deemix => deemix::Deemix::new().search(track).await,
+            Platform::Spotify => spotify::Spotify.search(track).await,
+            Platform::YoutubeMusic => youtube_music::YoutubeMusic::new().search(track).await,
+            Platform::Youtube => youtube::Youtube::new().search(track).await,
+            Platform::SoundCloud => Ok(Reference {
+                id: None,
+                ref_type: ReferenceType::Provider,
+                platform: Platform::SoundCloud,
+                external_id: source_ref.external_id.clone(),
+                external_url: source_ref.external_url.clone(),
+            }),
+            _ => continue,
+        };
+
+        let provider_ref = match provider_ref {
+            Ok(r) => r,
+            Err(e) => {
+                record_busy_if_needed(&platform, &e);
+                tracing::warn!(
+                    "Provider {:?} search failed for '{}': {}",
+                    platform,
+                    track.display(),
+                    e
+                );
+                errors.push(format!("{:?}: {}", platform, e));
+                continue;
+            }
+        };
+
+        let effective_source = if source_ref.platform == Platform::SoundCloud
+            && provider_ref.platform != Platform::SoundCloud
+        {
+            &source_ref
+        } else {
+            &source_ref
+        };
+
+        match download(effective_source, &provider_ref, file_name, output_dir.clone()).await {
+            Ok(path) => {
+                track
+                    .references
+                    .retain(|r| r.ref_type != ReferenceType::Provider);
+                track.references.push(provider_ref);
+                return Ok(path);
+            }
+            Err(Error::SoundCloudDrmProtected(msg)) if platform == Platform::SoundCloud => {
+                return Err(Error::SoundCloudDrmProtected(msg));
+            }
+            Err(e) => {
+                record_busy_if_needed(&platform, &e);
+                tracing::warn!(
+                    "Provider {:?} download failed for '{}': {}",
+                    platform,
+                    track.display(),
+                    e
+                );
+                errors.push(format!("{:?}: {}", platform, e));
+            }
+        }
+    }
+
+    Err(Error::TrackDownloadFailed(format!(
+        "All providers failed for '{}': {}",
+        track.display(),
+        errors.join("; ")
+    )))
 }
 
 /// Search YouTube Music then YouTube for a matching audio source, bypassing
@@ -160,6 +427,14 @@ pub async fn download(
 
     match source.platform {
         Platform::Spotify => match provider.platform {
+            Platform::Soulseek => {
+                let mut s = slskd::Slskd::new();
+                s.download(&url, track_title, output_dir).await
+            }
+            Platform::Deemix => {
+                let mut d = deemix::Deemix::new();
+                d.download(&url, track_title, output_dir).await
+            }
             Platform::Spotify => {
                 let mut sp = spotify::Spotify;
                 sp.download(&url, track_title, output_dir).await
@@ -173,17 +448,45 @@ pub async fn download(
                 youtube.download(&url, track_title, output_dir).await
             }
         },
-        Platform::Youtube => {
-            let mut youtube = youtube::Youtube::new();
-            youtube.download(&url, track_title, output_dir).await
-        }
-        Platform::YoutubeMusic => {
-            let mut youtube_music = youtube_music::YoutubeMusic::new();
-            youtube_music.download(&url, track_title, output_dir).await
-        }
+        Platform::Youtube => match provider.platform {
+            Platform::Soulseek => {
+                let mut s = slskd::Slskd::new();
+                s.download(&url, track_title, output_dir).await
+            }
+            Platform::Deemix => {
+                let mut d = deemix::Deemix::new();
+                d.download(&url, track_title, output_dir).await
+            }
+            _ => {
+                let mut youtube = youtube::Youtube::new();
+                youtube.download(&url, track_title, output_dir).await
+            }
+        },
+        Platform::YoutubeMusic => match provider.platform {
+            Platform::Soulseek => {
+                let mut s = slskd::Slskd::new();
+                s.download(&url, track_title, output_dir).await
+            }
+            Platform::Deemix => {
+                let mut d = deemix::Deemix::new();
+                d.download(&url, track_title, output_dir).await
+            }
+            _ => {
+                let mut youtube_music = youtube_music::YoutubeMusic::new();
+                youtube_music.download(&url, track_title, output_dir).await
+            }
+        },
         Platform::SoundCloud => {
-            // DRM fallback: if the provider resolved to YouTube/YTMusic, use that downloader.
+            // DRM fallback: if the provider resolved to YouTube/YTMusic/Soulseek/Deemix, use that downloader.
             match provider.platform {
+                Platform::Soulseek => {
+                    let mut s = slskd::Slskd::new();
+                    s.download(&url, track_title, output_dir).await
+                }
+                Platform::Deemix => {
+                    let mut d = deemix::Deemix::new();
+                    d.download(&url, track_title, output_dir).await
+                }
                 Platform::Youtube => {
                     let mut youtube = youtube::Youtube::new();
                     youtube.download(&url, track_title, output_dir).await
@@ -197,6 +500,14 @@ pub async fn download(
                     soundcloud.download(&url, track_title, output_dir).await
                 }
             }
+        }
+        Platform::Soulseek => {
+            let mut s = slskd::Slskd::new();
+            s.download(&url, track_title, output_dir).await
+        }
+        Platform::Deemix => {
+            let mut d = deemix::Deemix::new();
+            d.download(&url, track_title, output_dir).await
         }
         _ => Err(Error::Unknown),
     }

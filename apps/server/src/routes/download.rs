@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use domain::services::ServiceLayer;
-use rocket::{http::Status, post, serde::json::Json};
+use rocket::{get, http::Status, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use shared::models::Platform;
 
 use crate::utils::{
     cancellation::CancellationRegistry, database::Db, error::CustomError,
@@ -32,6 +33,23 @@ pub struct PlaylistDownloadResult {
     pub downloaded: usize,
     pub skipped: usize,
     pub failed: usize,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProviderStatusDto {
+    pub id: String,
+    pub platform: Platform,
+    pub enabled: bool,
+    pub configured: bool,
+    pub priority: usize,
+    pub cooldown_remaining_secs: Option<u64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ProviderTestResult {
+    pub platform: Platform,
+    pub ok: bool,
+    pub message: String,
 }
 
 // ================================================================================================
@@ -196,5 +214,51 @@ pub async fn download(
             "artists": track.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
             "needs_validation": track.needs_validation,
         })))
+    }
+}
+
+/// List configured download providers in priority order, including active cooldowns.
+#[openapi]
+#[get("/providers/status")]
+pub async fn providers_status() -> Json<Vec<ProviderStatusDto>> {
+    let items = downloader::provider_status()
+        .into_iter()
+        .map(|s| ProviderStatusDto {
+            id: s.id,
+            platform: s.platform,
+            enabled: s.enabled,
+            configured: s.configured,
+            priority: s.priority,
+            cooldown_remaining_secs: s.cooldown_remaining_secs,
+        })
+        .collect();
+    Json(items)
+}
+
+/// Test connectivity for a download provider (e.g. `slskd`, `spotify`, `youtube`).
+#[openapi]
+#[post("/providers/<platform>/test")]
+pub async fn test_provider(
+    platform: &str,
+) -> Result<Json<ProviderTestResult>, crate::utils::error::Error> {
+    let parsed = Platform::from_str(platform);
+    if parsed == Platform::Unknown {
+        return Err(crate::utils::error::Error::Custom(CustomError {
+            status: Status::BadRequest,
+            code: "UnknownProvider".to_string(),
+            message: format!("Unknown provider: {platform}"),
+        }));
+    }
+    match downloader::test_provider(parsed.clone()).await {
+        Ok(message) => Ok(Json(ProviderTestResult {
+            platform: parsed,
+            ok: true,
+            message,
+        })),
+        Err(err) => Ok(Json(ProviderTestResult {
+            platform: parsed,
+            ok: false,
+            message: err.to_string(),
+        })),
     }
 }

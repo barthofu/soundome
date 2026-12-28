@@ -42,6 +42,12 @@ pub enum Error {
 
     #[error("{0} provider is not available")]
     ProviderUnavailable(String),
+    #[error("{platform} provider is busy (retry in {retry_after_secs}s): {reason}")]
+    ProviderBusy {
+        platform: String,
+        retry_after_secs: u64,
+        reason: String,
+    },
 
     // ============================================================================================
     // Technical errors
