@@ -1,9 +1,9 @@
 //! Spotify metadata enrichment provider.
 //!
-//! Uses the single Spotify user session (the librespot login) via the shared
-//! `fetcher::spotify::webapi` client. There is no app client-credentials path:
-//! enrichment is available whenever Spotify is connected, and unavailable
-//! otherwise.
+//! Uses `fetcher::spotify::webapi`, which prefers the configured Spotify app
+//! credentials (`providers.spotify.{client_id,client_secret}`, `client_credentials`
+//! flow with a separate rate-limit quota from librespot) and falls back to the
+//! connected Spotify user session when app credentials are absent.
 
 use fetcher::spotify::{session, webapi};
 use shared::models::{ReferenceType, Track};
@@ -18,13 +18,16 @@ impl Spotify {
     const EXACT_MATCH_THRESHOLD: f64 = 0.8;
     const PARTIAL_MATCH_THRESHOLD: f64 = 0.5;
 
-    /// Available once the user has connected Spotify. Enrichment reuses that
-    /// session's Web API token; nothing here fetches audio.
+    /// Available when Spotify app credentials (`providers.spotify`) are
+    /// configured or when the user has connected Spotify. Nothing here fetches
+    /// audio.
     pub fn new() -> Option<Self> {
-        if session::stored_session().is_some() {
+        if webapi::has_app_credentials() || session::stored_session().is_some() {
             Some(Self)
         } else {
-            tracing::debug!("Spotify metadata provider: not connected, skipping");
+            tracing::debug!(
+                "Spotify metadata provider: no app credentials and not connected, skipping"
+            );
             None
         }
     }

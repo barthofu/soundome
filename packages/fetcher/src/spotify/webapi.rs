@@ -1,10 +1,13 @@
-//! Spotify Web API client backed by the user OAuth token.
+//! Spotify Web API client backed by app `client_credentials` or user OAuth.
 //!
-//! Every Spotify catalogue lookup (tracks, albums, artists, playlists, search)
-//! goes through here, authorized by the single user session obtained from the
-//! librespot login (see [`super::session`]). There is no app client-credentials
-//! path any more: one Spotify connection covers audio, Liked Songs, and
-//! metadata.
+//! Public catalogue searches (`search_tracks`, `search_artists`, `artist_icon`,
+//! `search_albums`) and public catalogue fallbacks prefer the user's own Spotify
+//! app credentials (`providers.spotify.{client_id,client_secret}`) via the
+//! `client_credentials` flow whenever configured, so they use a separate rate
+//! limit quota from librespot's shared desktop `client_id`. When app
+//! credentials are not configured (or for private endpoints such as playlists),
+//! requests fall back to the single user session obtained from the librespot
+//! login (see [`super::session`]).
 //!
 //! Written with raw `reqwest` rather than rspotify: rspotify is a blocking
 //! (ureq) client, and blocking calls on the async runtime stall Rocket's
@@ -17,6 +20,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use config::Config;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use shared::{
@@ -259,6 +263,106 @@ fn map_playlist_item(
 }
 
 // ================================================================================================
+// App client_credentials token (optional, separate quota from librespot)
+// ================================================================================================
+
+const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
+const APP_TOKEN_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+
+struct CachedAppToken {
+    client_id: String,
+    client_secret: String,
+    access_token: String,
+    expires_at: tokio::time::Instant,
+}
+
+#[derive(Deserialize)]
+struct ClientCredentialsTokenResponse {
+    access_token: String,
+    #[serde(default = "default_token_expires_in")]
+    expires_in: u64,
+}
+
+fn default_token_expires_in() -> u64 {
+    3600
+}
+
+static APP_TOKEN_CACHE: OnceLock<tokio::sync::Mutex<Option<CachedAppToken>>> = OnceLock::new();
+
+fn app_token_cache() -> &'static tokio::sync::Mutex<Option<CachedAppToken>> {
+    APP_TOKEN_CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+fn configured_app_credentials() -> Option<(String, String)> {
+    let spotify = Config::get().providers.spotify.clone()?;
+    let client_id = spotify.client_id.trim();
+    let client_secret = spotify.client_secret.trim();
+    if client_id.is_empty() || client_secret.is_empty() {
+        return None;
+    }
+    Some((client_id.to_string(), client_secret.to_string()))
+}
+
+/// True when `providers.spotify.{client_id,client_secret}` are configured and non-empty.
+pub fn has_app_credentials() -> bool {
+    configured_app_credentials().is_some()
+}
+
+/// Obtain a cached or freshly minted Spotify Web API token using the app's
+/// `client_credentials` grant. Never logs secrets.
+async fn app_access_token() -> SoundomeResult<String> {
+    let (client_id, client_secret) = configured_app_credentials()
+        .ok_or_else(|| Error::Custom("Spotify app credentials are not configured".to_string()))?;
+
+    let mut cache = app_token_cache().lock().await;
+    if let Some(cached) = cache.as_ref() {
+        if cached.client_id == client_id
+            && cached.client_secret == client_secret
+            && cached.expires_at > tokio::time::Instant::now()
+        {
+            return Ok(cached.access_token.clone());
+        }
+    }
+
+    let client = HttpClientBuilder::get_reqwest_client()?;
+    let response = client
+        .post(TOKEN_URL)
+        .basic_auth(&client_id, Some(&client_secret))
+        .form(&[("grant_type", "client_credentials")])
+        .send()
+        .await
+        .map_err(|e| Error::Network(format!("Spotify client_credentials request failed: {e}")))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let preview: String = body.chars().take(200).collect();
+        return Err(Error::Custom(format!(
+            "Spotify client_credentials token request returned {status}: {preview}"
+        )));
+    }
+
+    let token: ClientCredentialsTokenResponse = response.json().await.map_err(|e| {
+        Error::Custom(format!(
+            "Unreadable Spotify client_credentials token response: {e}"
+        ))
+    })?;
+
+    let ttl = Duration::from_secs(token.expires_in)
+        .saturating_sub(APP_TOKEN_EXPIRY_MARGIN)
+        .max(Duration::from_secs(1));
+
+    *cache = Some(CachedAppToken {
+        client_id,
+        client_secret,
+        access_token: token.access_token.clone(),
+        expires_at: tokio::time::Instant::now() + ttl,
+    });
+
+    Ok(token.access_token)
+}
+
+// ================================================================================================
 // HTTP & Rate Limiting
 // ================================================================================================
 
@@ -286,10 +390,17 @@ struct RateLimitState {
     blocked_reason: Option<String>,
 }
 
-static RATE_LIMIT_STATE: OnceLock<tokio::sync::Mutex<RateLimitState>> = OnceLock::new();
+/// Separate rate-limit state for user OAuth (librespot) vs app
+/// `client_credentials` so a 429 on one quota never blocks the other.
+static USER_RATE_LIMIT_STATE: OnceLock<tokio::sync::Mutex<RateLimitState>> = OnceLock::new();
+static APP_RATE_LIMIT_STATE: OnceLock<tokio::sync::Mutex<RateLimitState>> = OnceLock::new();
 
-fn rate_limit_state() -> &'static tokio::sync::Mutex<RateLimitState> {
-    RATE_LIMIT_STATE.get_or_init(|| tokio::sync::Mutex::new(RateLimitState::default()))
+fn rate_limit_state(use_app_creds: bool) -> &'static tokio::sync::Mutex<RateLimitState> {
+    if use_app_creds {
+        APP_RATE_LIMIT_STATE.get_or_init(|| tokio::sync::Mutex::new(RateLimitState::default()))
+    } else {
+        USER_RATE_LIMIT_STATE.get_or_init(|| tokio::sync::Mutex::new(RateLimitState::default()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -316,17 +427,18 @@ fn parse_rate_limit_reason(body: &str) -> Option<String> {
         .and_then(|err| err.reason)
 }
 
-async fn acquire_request_slot(path: &str) -> SoundomeResult<()> {
+async fn acquire_request_slot(path: &str, use_app_creds: bool) -> SoundomeResult<()> {
     let sleep_until = {
-        let mut state = rate_limit_state().lock().await;
+        let mut state = rate_limit_state(use_app_creds).lock().await;
         let now = tokio::time::Instant::now();
 
         if let Some(until) = state.blocked_until {
             if until > now {
                 let remaining = until.saturating_duration_since(now).as_secs().max(1);
                 let reason = state.blocked_reason.as_deref().unwrap_or("rate limited");
+                let scope = if use_app_creds { "app" } else { "user" };
                 return Err(Error::Network(format!(
-                    "Spotify /v1/{path} skipped: Web API circuit-breaker open for {remaining}s ({reason})"
+                    "Spotify /v1/{path} ({scope}) skipped: Web API circuit-breaker open for {remaining}s ({reason})"
                 )));
             }
             state.blocked_until = None;
@@ -355,10 +467,10 @@ async fn acquire_request_slot(path: &str) -> SoundomeResult<()> {
     Ok(())
 }
 
-async fn open_circuit_breaker(wait_secs: u64, reason: &str) -> u64 {
+async fn open_circuit_breaker(wait_secs: u64, reason: &str, use_app_creds: bool) -> u64 {
     let clamped = wait_secs.clamp(1, MAX_COOLDOWN_SECS);
     let until = tokio::time::Instant::now() + Duration::from_secs(clamped);
-    let mut state = rate_limit_state().lock().await;
+    let mut state = rate_limit_state(use_app_creds).lock().await;
     let should_update = state.blocked_until.is_none_or(|prev| until > prev);
     if should_update {
         state.blocked_until = Some(until);
@@ -367,22 +479,31 @@ async fn open_circuit_breaker(wait_secs: u64, reason: &str) -> u64 {
     clamped
 }
 
-async fn push_throttle_until(wait_secs: u64) {
+async fn push_throttle_until(wait_secs: u64, use_app_creds: bool) {
     let resume_at = tokio::time::Instant::now() + Duration::from_secs(wait_secs);
-    let mut state = rate_limit_state().lock().await;
+    let mut state = rate_limit_state(use_app_creds).lock().await;
     let should_update = state.last_request.is_none_or(|prev| resume_at > prev);
     if should_update {
         state.last_request = Some(resume_at);
     }
 }
 
-async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundomeResult<T> {
+async fn api_get_with_auth<T: DeserializeOwned>(
+    path: &str,
+    query: &[(&str, &str)],
+    use_app_creds: bool,
+) -> SoundomeResult<T> {
     let client = HttpClientBuilder::get_reqwest_client()?;
     let mut total_waited_secs = 0u64;
+    let scope = if use_app_creds { "app" } else { "user" };
 
     for attempt in 0..=MAX_RATE_LIMIT_RETRIES {
-        acquire_request_slot(path).await?;
-        let token = session::access_token().await?;
+        acquire_request_slot(path, use_app_creds).await?;
+        let token = if use_app_creds {
+            app_access_token().await?
+        } else {
+            session::access_token().await?
+        };
 
         let response = client
             .get(format!("https://api.spotify.com/v1/{path}"))
@@ -403,43 +524,45 @@ async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> Sou
                 let cooldown = open_circuit_breaker(
                     retry_after.unwrap_or(DEFAULT_QUOTA_COOLDOWN_SECS),
                     "QUOTA_EXCEEDED",
+                    use_app_creds,
                 )
                 .await;
                 tracing::warn!(
-                    "Spotify /v1/{path} quota exceeded (429 QUOTA_EXCEEDED); pausing Web API calls for {cooldown}s (body: {body_preview})"
+                    "Spotify /v1/{path} ({scope}) quota exceeded (429 QUOTA_EXCEEDED); pausing Web API calls for {cooldown}s (body: {body_preview})"
                 );
                 return Err(Error::Network(format!(
-                    "Spotify /v1/{path} quota exceeded (429), paused for {cooldown}s"
+                    "Spotify /v1/{path} ({scope}) quota exceeded (429), paused for {cooldown}s"
                 )));
             }
 
             let wait_secs = retry_after.unwrap_or(DEFAULT_RETRY_AFTER_SECS).max(1);
             if wait_secs > MAX_INLINE_RETRY_AFTER_SECS {
-                let cooldown = open_circuit_breaker(wait_secs, "rate limit").await;
+                let cooldown = open_circuit_breaker(wait_secs, "rate limit", use_app_creds).await;
                 tracing::warn!(
-                    "Spotify /v1/{path} rate limited (429, retry-after={wait_secs}s > {MAX_INLINE_RETRY_AFTER_SECS}s); opening circuit-breaker for {cooldown}s (body: {body_preview})"
+                    "Spotify /v1/{path} ({scope}) rate limited (429, retry-after={wait_secs}s > {MAX_INLINE_RETRY_AFTER_SECS}s); opening circuit-breaker for {cooldown}s (body: {body_preview})"
                 );
                 return Err(Error::Network(format!(
-                    "Spotify /v1/{path} rate limited (429), paused for {cooldown}s"
+                    "Spotify /v1/{path} ({scope}) rate limited (429), paused for {cooldown}s"
                 )));
             }
 
             total_waited_secs += wait_secs;
             if attempt >= MAX_RATE_LIMIT_RETRIES || total_waited_secs > MAX_TOTAL_RETRY_WAIT_SECS {
-                let cooldown = open_circuit_breaker(wait_secs.max(30), "rate limit").await;
+                let cooldown =
+                    open_circuit_breaker(wait_secs.max(30), "rate limit", use_app_creds).await;
                 tracing::warn!(
-                    "Spotify /v1/{path} rate limited (429) after {attempt} retries ({total_waited_secs}s waited); pausing for {cooldown}s (body: {body_preview})"
+                    "Spotify /v1/{path} ({scope}) rate limited (429) after {attempt} retries ({total_waited_secs}s waited); pausing for {cooldown}s (body: {body_preview})"
                 );
                 return Err(Error::Network(format!(
-                    "Spotify /v1/{path} returned 429 Too Many Requests after retries"
+                    "Spotify /v1/{path} ({scope}) returned 429 Too Many Requests after retries"
                 )));
             }
 
             tracing::warn!(
-                "Spotify /v1/{path} rate limited (429), waiting {wait_secs}s (retry {}/{MAX_RATE_LIMIT_RETRIES}, body: {body_preview})",
+                "Spotify /v1/{path} ({scope}) rate limited (429), waiting {wait_secs}s (retry {}/{MAX_RATE_LIMIT_RETRIES}, body: {body_preview})",
                 attempt + 1
             );
-            push_throttle_until(wait_secs).await;
+            push_throttle_until(wait_secs, use_app_creds).await;
             tokio::time::sleep(Duration::from_secs(wait_secs)).await;
             continue;
         }
@@ -456,8 +579,22 @@ async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> Sou
     }
 
     Err(Error::Network(format!(
-        "Spotify /v1/{path} returned 429 Too Many Requests"
+        "Spotify /v1/{path} ({scope}) returned 429 Too Many Requests"
     )))
+}
+
+async fn api_get<T: DeserializeOwned>(path: &str, query: &[(&str, &str)]) -> SoundomeResult<T> {
+    api_get_with_auth(path, query, false).await
+}
+
+/// For public catalogue endpoints (especially `/v1/search`): prefer the user's
+/// own app `client_credentials` token when configured so requests use a quota
+/// separate from librespot's shared desktop `client_id`.
+async fn api_get_public<T: DeserializeOwned>(
+    path: &str,
+    query: &[(&str, &str)],
+) -> SoundomeResult<T> {
+    api_get_with_auth(path, query, has_app_credentials()).await
 }
 
 // ================================================================================================
@@ -509,7 +646,7 @@ pub async fn get_track(id: &str, track_ref: ReferenceType) -> SoundomeResult<Tra
     if let Some(provider) = CATALOGUE_PROVIDER.get() {
         return provider.get_track(id, track_ref).await;
     }
-    let track: SpTrack = api_get(&format!("tracks/{id}"), &[("market", MARKET)]).await?;
+    let track: SpTrack = api_get_public(&format!("tracks/{id}"), &[("market", MARKET)]).await?;
     Ok(map_track(&track, None, track_ref))
 }
 
@@ -519,7 +656,7 @@ pub async fn search_tracks(
     track_ref: ReferenceType,
 ) -> SoundomeResult<Vec<Track>> {
     let limit = limit.to_string();
-    let res: SpTracksSearch = api_get(
+    let res: SpTracksSearch = api_get_public(
         "search",
         &[
             ("q", query),
@@ -597,7 +734,7 @@ pub async fn get_artist(id: &str) -> SoundomeResult<Artist> {
     if let Some(provider) = CATALOGUE_PROVIDER.get() {
         return provider.get_artist(id).await;
     }
-    let artist: SpArtist = api_get(&format!("artists/{id}"), &[]).await?;
+    let artist: SpArtist = api_get_public(&format!("artists/{id}"), &[]).await?;
     Ok(map_artist(&artist))
 }
 
@@ -611,7 +748,7 @@ pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRe
 
     loop {
         let (limit_s, offset_s) = (limit.to_string(), offset.to_string());
-        let albums: SpPage<SpAlbum> = api_get(
+        let albums: SpPage<SpAlbum> = api_get_public(
             &format!("artists/{id}/albums"),
             &[
                 ("include_groups", "album,single"),
@@ -627,7 +764,7 @@ pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRe
                 continue;
             };
             // First page of tracks per album, matching the previous behaviour.
-            let tracks: SpPage<SpTrack> = api_get(
+            let tracks: SpPage<SpTrack> = api_get_public(
                 &format!("albums/{album_id}/tracks"),
                 &[("market", MARKET), ("limit", "50"), ("offset", "0")],
             )
@@ -648,7 +785,7 @@ pub async fn get_artist_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRe
 
 pub async fn search_artists(query: &str, limit: u32) -> SoundomeResult<Vec<Artist>> {
     let limit = limit.to_string();
-    let res: SpArtistsSearch = api_get(
+    let res: SpArtistsSearch = api_get_public(
         "search",
         &[
             ("q", query),
@@ -663,7 +800,7 @@ pub async fn search_artists(query: &str, limit: u32) -> SoundomeResult<Vec<Artis
 
 /// Best-effort artist image lookup by name, for tagger icon enrichment.
 pub async fn artist_icon(name: &str) -> Option<String> {
-    let res: SpArtistsSearch = api_get(
+    let res: SpArtistsSearch = api_get_public(
         "search",
         &[
             ("q", name),
@@ -685,13 +822,13 @@ pub async fn get_album(id: &str) -> SoundomeResult<Album> {
     if let Some(provider) = CATALOGUE_PROVIDER.get() {
         return provider.get_album(id).await;
     }
-    let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
+    let album: SpAlbum = api_get_public(&format!("albums/{id}"), &[]).await?;
     Ok(map_album(&album))
 }
 
 pub async fn search_albums(query: &str, limit: u32) -> SoundomeResult<Vec<Album>> {
     let limit = limit.to_string();
-    let res: SpAlbumsSearch = api_get(
+    let res: SpAlbumsSearch = api_get_public(
         "search",
         &[
             ("q", query),
@@ -709,7 +846,7 @@ pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRes
         return provider.get_album_tracks(id, track_ref).await;
     }
     // Album context (tracks from the listing omit their own album field).
-    let album: SpAlbum = api_get(&format!("albums/{id}"), &[]).await?;
+    let album: SpAlbum = api_get_public(&format!("albums/{id}"), &[]).await?;
 
     let mut all = Vec::new();
     let mut offset: u32 = 0;
@@ -717,7 +854,7 @@ pub async fn get_album_tracks(id: &str, track_ref: ReferenceType) -> SoundomeRes
 
     loop {
         let (limit_s, offset_s) = (limit.to_string(), offset.to_string());
-        let page: SpPage<SpTrack> = api_get(
+        let page: SpPage<SpTrack> = api_get_public(
             &format!("albums/{id}/tracks"),
             &[
                 ("market", MARKET),
