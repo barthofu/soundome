@@ -525,6 +525,8 @@ fn rocket() -> _ {
                 routes::download::download,
                 routes::download::providers_status,
                 routes::download::test_provider,
+                routes::download::get_quality_config,
+                routes::download::trigger_quality_upgrade,
                 routes::tasks::get_all,
                 routes::tasks::get_active_count,
                 routes::tasks::get_by_id,

@@ -52,6 +52,25 @@ pub struct ProviderTestResult {
     pub message: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+pub struct QualityUpgradeRequest {
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct QualityConfigDto {
+    pub minimum_bitrate_kbps: Option<u32>,
+    pub require_lossless: bool,
+    pub max_duration_diff_secs: i32,
+    pub validate_container: bool,
+    pub auto_upgrade_enabled: bool,
+    pub auto_upgrade_target_lossless: bool,
+    pub auto_upgrade_min_bitrate_kbps: u32,
+    pub auto_upgrade_max_tracks_per_sweep: usize,
+    pub auto_upgrade_providers: Vec<String>,
+}
+
 // ================================================================================================
 // Helpers
 // ================================================================================================
@@ -261,4 +280,70 @@ pub async fn test_provider(
             message: err.to_string(),
         })),
     }
+}
+
+/// Return the active audio quality profile and auto-upgrade configuration.
+#[openapi]
+#[get("/library/quality-config")]
+pub async fn get_quality_config() -> Json<QualityConfigDto> {
+    let q = &config::Config::get().downloader.quality;
+    Json(QualityConfigDto {
+        minimum_bitrate_kbps: q.minimum_bitrate_kbps,
+        require_lossless: q.require_lossless,
+        max_duration_diff_secs: q.max_duration_diff_secs,
+        validate_container: q.validate_container,
+        auto_upgrade_enabled: q.auto_upgrade.enabled,
+        auto_upgrade_target_lossless: q.auto_upgrade.target_lossless,
+        auto_upgrade_min_bitrate_kbps: q.auto_upgrade.min_bitrate_kbps,
+        auto_upgrade_max_tracks_per_sweep: q.auto_upgrade.max_tracks_per_sweep,
+        auto_upgrade_providers: q.auto_upgrade.providers.clone(),
+    })
+}
+
+/// Enqueue a background quality-upgrade sweep (`task_id` returned immediately).
+/// By default, respects `downloader.quality.auto_upgrade.enabled` (opt-out by default)
+/// unless `{"force": true}` is passed.
+#[openapi]
+#[post("/library/quality-upgrade", format = "json", data = "<body>")]
+pub async fn trigger_quality_upgrade(
+    body: Option<Json<QualityUpgradeRequest>>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    registry: &rocket::State<Arc<CancellationRegistry>>,
+    executor: &rocket::State<Arc<TaskExecutor>>,
+) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
+    let force = body.map(|b| b.into_inner().force).unwrap_or(false);
+    if !config::Config::get().downloader.quality.auto_upgrade.enabled && !force {
+        return Ok(Json(serde_json::json!({
+            "skipped": true,
+            "reason": "auto_upgrade is disabled by default; enable downloader.quality.auto_upgrade.enabled or pass force=true",
+        })));
+    }
+
+    let services_for_db = services.inner().clone();
+    let task = db
+        .run(move |conn| {
+            services_for_db.task_service.create_backfill(
+                conn,
+                shared::models::TaskType::QualityUpgrade,
+                "Quality upgrade sweep",
+            )
+        })
+        .await
+        .map_err(|err| {
+            crate::utils::error::Error::Custom(CustomError {
+                status: Status::InternalServerError,
+                code: "TaskCreateFailed".to_string(),
+                message: err.to_string(),
+            })
+        })?;
+
+    let task_id = task.id.expect("created task must have an id");
+    let cancel_flag = registry.register(task_id);
+    executor.enqueue_quality_upgrade_sweep(task_id, force, cancel_flag);
+
+    Ok(Json(serde_json::json!({
+        "type": "quality_upgrade",
+        "task_id": task_id,
+    })))
 }

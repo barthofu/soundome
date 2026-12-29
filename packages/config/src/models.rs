@@ -342,6 +342,12 @@ pub struct TaggerConfig {
     /// ENV: SOUNDOME__TAGGER__SOUNDEX_CONTRIBUTE
     #[serde(default = "TaggerConfig::default_true")]
     pub soundex_contribute: bool,
+
+    /// Fetch synchronized `.lrc` lyrics from LRCLIB after finalizing a track.
+    /// Defaults to `true`.
+    /// ENV: SOUNDOME__TAGGER__FETCH_LYRICS
+    #[serde(default = "TaggerConfig::default_true")]
+    pub fetch_lyrics: bool,
 }
 
 impl Default for TaggerConfig {
@@ -353,6 +359,7 @@ impl Default for TaggerConfig {
             soundex_url: None,
             soundex_token: None,
             soundex_contribute: true,
+            fetch_lyrics: true,
         }
     }
 }
@@ -531,6 +538,10 @@ pub struct DownloaderConfig {
     /// Optional deemix (Deezer) provider configuration.
     #[serde(default)]
     pub deemix: DeemixConfig,
+
+    /// Audio quality profile, post-download validation, and background auto-upgrades.
+    #[serde(default)]
+    pub quality: QualityConfig,
 }
 
 impl Default for DownloaderConfig {
@@ -552,6 +563,7 @@ impl Default for DownloaderConfig {
             provider_cooldown_secs: Self::default_provider_cooldown_secs(),
             slskd: SlskdConfig::default(),
             deemix: DeemixConfig::default(),
+            quality: QualityConfig::default(),
         }
     }
 }
@@ -793,5 +805,101 @@ impl DeemixConfig {
 
     pub fn is_configured(&self) -> bool {
         self.enabled && self.url.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+}
+
+/// Audio quality profile and post-download validation rules.
+///
+/// ENV: `SOUNDOME__DOWNLOADER__QUALITY__*`
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[allow(unused)]
+pub struct QualityConfig {
+    /// Minimum accepted bitrate in kbps for lossy downloads (e.g. `192` or `256`).
+    /// Downloads below this threshold are routed to manual validation.
+    pub minimum_bitrate_kbps: Option<u32>,
+    /// Require lossless audio; lossy downloads are routed to manual validation.
+    #[serde(default)]
+    pub require_lossless: bool,
+    /// Maximum allowed difference (in seconds) between expected track duration
+    /// and the downloaded audio file before routing to manual validation.
+    #[serde(default = "QualityConfig::default_max_duration_diff_secs")]
+    pub max_duration_diff_secs: i32,
+    /// Probe every staged audio file with `symphonia` to ensure it is readable.
+    #[serde(default = "QualityConfig::default_validate_container")]
+    pub validate_container: bool,
+    /// Background automatic quality upgrade settings (opt-out by default).
+    #[serde(default)]
+    pub auto_upgrade: AutoUpgradeConfig,
+}
+
+impl Default for QualityConfig {
+    fn default() -> Self {
+        Self {
+            minimum_bitrate_kbps: None,
+            require_lossless: false,
+            max_duration_diff_secs: Self::default_max_duration_diff_secs(),
+            validate_container: Self::default_validate_container(),
+            auto_upgrade: AutoUpgradeConfig::default(),
+        }
+    }
+}
+
+impl QualityConfig {
+    fn default_max_duration_diff_secs() -> i32 {
+        12
+    }
+    fn default_validate_container() -> bool {
+        true
+    }
+}
+
+/// Automatic background quality upgrade settings.
+///
+/// Disabled (`enabled = false`) by default (opt-in / opt-out safe default).
+/// ENV: `SOUNDOME__DOWNLOADER__QUALITY__AUTO_UPGRADE__*`
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[allow(unused)]
+pub struct AutoUpgradeConfig {
+    /// Enable background quality upgrades. Defaults to `false`.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Target lossless quality when upgrading. Defaults to `true`.
+    #[serde(default = "AutoUpgradeConfig::default_target_lossless")]
+    pub target_lossless: bool,
+    /// Minimum bitrate (kbps) to target when `target_lossless` is `false` (or as floor).
+    #[serde(default = "AutoUpgradeConfig::default_min_bitrate_kbps")]
+    pub min_bitrate_kbps: u32,
+    /// Maximum number of tracks to attempt per sweep. Defaults to `20`.
+    #[serde(default = "AutoUpgradeConfig::default_max_tracks_per_sweep")]
+    pub max_tracks_per_sweep: usize,
+    /// Ordered list of providers used for quality upgrades.
+    #[serde(default = "AutoUpgradeConfig::default_providers")]
+    pub providers: Vec<String>,
+}
+
+impl Default for AutoUpgradeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_lossless: Self::default_target_lossless(),
+            min_bitrate_kbps: Self::default_min_bitrate_kbps(),
+            max_tracks_per_sweep: Self::default_max_tracks_per_sweep(),
+            providers: Self::default_providers(),
+        }
+    }
+}
+
+impl AutoUpgradeConfig {
+    fn default_target_lossless() -> bool {
+        true
+    }
+    fn default_min_bitrate_kbps() -> u32 {
+        320
+    }
+    fn default_max_tracks_per_sweep() -> usize {
+        20
+    }
+    fn default_providers() -> Vec<String> {
+        vec!["slskd".to_string(), "deemix".to_string()]
     }
 }

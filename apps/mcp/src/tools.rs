@@ -294,6 +294,17 @@ pub fn catalog() -> Vec<Tool> {
         http("get_task", "Get a background task (status, progress, stats, errors).", M::GET, "/tasks/{id}", vec![pid("id", "Task ID")], false),
         http("cancel_task", "Cancel a running task.", M::POST, "/tasks/{id}/cancel", vec![pid("id", "Task ID")], true),
         http("retry_task", "Retry a failed/stale task.", M::POST, "/tasks/{id}/retry", vec![pid("id", "Task ID")], false),
+        // ---- Providers & quality ----
+        http("list_provider_status", "List configured download providers in priority order with active cooldowns.", M::GET, "/providers/status", vec![], false),
+        http("test_provider", "Test connectivity for a download provider (slskd, deemix, spotify, youtube, soundcloud).", M::POST, "/providers/{platform}/test", vec![pstr("platform", "Provider name (e.g. slskd, deemix, spotify, youtube)")], false),
+        http("get_quality_config", "Get the active audio quality profile and background auto-upgrade settings.", M::GET, "/library/quality-config", vec![], false),
+        http(
+            "trigger_quality_upgrade",
+            "Start a background quality-upgrade sweep over finalized tracks (returns task_id). Auto-upgrade is opt-out by default unless force=true is passed.",
+            M::POST, "/library/quality-upgrade",
+            vec![bp("force", Ty::Bool, "Run even when downloader.quality.auto_upgrade.enabled is false")],
+            false,
+        ),
     ]
 }
 

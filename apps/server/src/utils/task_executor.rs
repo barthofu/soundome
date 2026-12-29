@@ -79,6 +79,12 @@ pub enum QueuedJob {
     BackfillFingerprints {
         task_id: i32,
     },
+    /// Background quality-upgrade sweep over finalized library tracks.
+    QualityUpgradeSweep {
+        task_id: i32,
+        force: bool,
+        cancel_flag: Arc<AtomicBool>,
+    },
 }
 
 /// Handle used by producers to enqueue jobs on the shared serial worker.
@@ -175,6 +181,21 @@ impl TaskExecutor {
     /// Non-blocking.
     pub fn enqueue_backfill_fingerprints(&self, task_id: i32) {
         self.send(QueuedJob::BackfillFingerprints { task_id });
+    }
+
+    /// Enqueue a background quality-upgrade sweep (tracked by `task_id`).
+    /// Non-blocking.
+    pub fn enqueue_quality_upgrade_sweep(
+        &self,
+        task_id: i32,
+        force: bool,
+        cancel_flag: Arc<AtomicBool>,
+    ) {
+        self.send(QueuedJob::QualityUpgradeSweep {
+            task_id,
+            force,
+            cancel_flag,
+        });
     }
 
     fn send(&self, job: QueuedJob) {
@@ -310,6 +331,21 @@ async fn run_job(
                 .await;
             if let Ok(summary) = &result {
                 tracing::info!("Fingerprint backfill finished: {:?}", summary);
+            }
+            finalize_task(services, registry, conn, task_id, result.map(|_| ()));
+        }
+        QueuedJob::QualityUpgradeSweep {
+            task_id,
+            force,
+            cancel_flag,
+        } => {
+            mark_running(services, conn, task_id);
+            let result = services
+                .download_service
+                .run_quality_upgrade_sweep(conn, Some(task_id), force, Some(cancel_flag))
+                .await;
+            if let Ok(report) = &result {
+                tracing::info!("Quality upgrade sweep finished: {:?}", report);
             }
             finalize_task(services, registry, conn, task_id, result.map(|_| ()));
         }

@@ -28,6 +28,117 @@ use super::{
 };
 pub use tagger::enricher::MatchCandidate;
 
+/// Outcome of a background quality-upgrade sweep (Phase 3.2).
+#[derive(Debug, Clone, Default, serde::Serialize, schemars::JsonSchema)]
+pub struct QualityUpgradeSweepReport {
+    pub skipped_disabled: bool,
+    pub scanned: usize,
+    pub candidates: usize,
+    pub upgraded: usize,
+    pub unchanged: usize,
+    pub failed: usize,
+}
+
+/// Best-effort fetch of synchronized `.lrc` lyrics via LRCLIB (Phase 4.2).
+async fn maybe_fetch_lyrics_sidecar(track: &Track) {
+    if !Config::get().tagger.fetch_lyrics {
+        return;
+    }
+    let Some(audio_path) = track.file_path.as_deref() else {
+        return;
+    };
+    if audio_path.with_extension("lrc").exists() {
+        return;
+    }
+    match tagger::lrclib::fetch_lyrics(track).await {
+        Ok(Some(res)) => {
+            if let Some(content) = res.synced.as_deref().or(res.plain.as_deref()) {
+                match tagger::lrclib::write_lrc_sidecar(audio_path, content) {
+                    Ok(Some(lrc_path)) => {
+                        tracing::info!("Wrote LRCLIB lyrics sidecar: {:?}", lrc_path);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!("Failed to write .lrc sidecar for '{}': {}", track.title, e);
+                    }
+                }
+            }
+        }
+        Ok(None) => {
+            tracing::debug!("No LRCLIB lyrics found for '{}'", track.display());
+        }
+        Err(e) => {
+            tracing::debug!("LRCLIB lookup failed for '{}': {}", track.display(), e);
+        }
+    }
+}
+
+/// Post-download audio container, quality profile, and duration sanity check (Phase 3.1).
+fn validate_staged_audio(track: &mut Track, staged_path: &Path, should_validate: &mut bool) {
+    let quality_cfg = &Config::get().downloader.quality;
+
+    let probed_quality = track.audio_quality();
+    if quality_cfg.validate_container && probed_quality.is_none() {
+        tracing::warn!(
+            "Staged audio for '{}' is unreadable by symphonia — routing to manual validation",
+            track.title
+        );
+        *should_validate = true;
+        track.needs_validation = true;
+        track.validation_reason = Some("audio_unreadable".to_string());
+        return;
+    }
+
+    if let Some(q) = probed_quality {
+        let fails_lossless = quality_cfg.require_lossless && !q.lossless;
+        let fails_bitrate = !q.lossless
+            && quality_cfg
+                .minimum_bitrate_kbps
+                .is_some_and(|min_kbps| q.bitrate_bps < min_kbps * 1000);
+        if fails_lossless || fails_bitrate {
+            tracing::warn!(
+                "Staged audio for '{}' ({}kbps, lossless={}) does not meet quality profile — routing to manual validation",
+                track.title,
+                q.bitrate_bps / 1000,
+                q.lossless
+            );
+            *should_validate = true;
+            track.needs_validation = true;
+            track.validation_reason = Some("audio_below_quality_profile".to_string());
+            return;
+        }
+    }
+
+    let is_fallback_provider = matches!(
+        track.get_source_platform(),
+        Platform::Spotify | Platform::SoundCloud
+    ) && track.get_provider().is_some_and(|p| {
+        matches!(
+            p.platform,
+            Platform::Youtube | Platform::YoutubeMusic | Platform::Soulseek | Platform::Deemix
+        )
+    });
+
+    if is_fallback_provider {
+        if let (Some(expected), Some(actual)) =
+            (track.duration, Track::probe_audio_duration(staged_path))
+        {
+            if (expected - actual).abs() > quality_cfg.max_duration_diff_secs {
+                tracing::warn!(
+                    "Fallback audio duration mismatch for '{}': expected {}s, got {}s (max diff {}s) — routing to manual validation",
+                    track.title,
+                    expected,
+                    actual,
+                    quality_cfg.max_duration_diff_secs
+                );
+                *should_validate = true;
+                track.needs_validation = true;
+                track.validation_reason = Some("audio_duration_mismatch".to_string());
+            }
+        }
+    }
+}
+
 /// Outcome of ingesting one local file, so the batch job can categorize results
 /// (new vs. duplicate vs. needs-review) for the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1442,6 +1553,89 @@ impl DownloadService {
         )
         .await;
 
+        // Phase 3.3: Attempt Album Grab on bulk-capable providers (slskd / deemix)
+        // when at least 2 tracks are missing, then match grabbed files to `new_tracks`.
+        let mut grab_staging_dir: Option<PathBuf> = None;
+        if new_tracks.len() >= 2 {
+            let album_artist = album_meta
+                .artists
+                .first()
+                .map(|a| a.name.as_str())
+                .unwrap_or_default();
+            let dir = PathBuf::from(&Config::get().general.temp_download_dir)
+                .join(format!("album-grab-{}", Uuid::new_v4()));
+            match downloader::try_album_grab(
+                album_artist,
+                &album_meta.title,
+                new_tracks.len(),
+                dir.clone(),
+            )
+            .await
+            {
+                Ok(Some(grab)) => {
+                    tracing::info!(
+                        "Album grab via {:?} fetched {} files for '{}'",
+                        grab.provider,
+                        grab.files.len(),
+                        album_meta.title
+                    );
+                    let mut used_files = std::collections::HashSet::new();
+                    for track in &mut new_tracks {
+                        let track_lower = track.title.to_lowercase();
+                        let best_file = grab
+                            .files
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, _)| !used_files.contains(idx))
+                            .filter_map(|(idx, p)| {
+                                let stem = p
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("")
+                                    .to_lowercase();
+                                let sim = shared::utils::string::string_similarity(
+                                    &stem,
+                                    &track_lower,
+                                    shared::utils::string::SimilarityAlgorithm::Smart,
+                                );
+                                let contains = stem.contains(&track_lower);
+                                if sim >= 0.55 || contains {
+                                    let score = ((sim * 100.0) as i64) + if contains { 25 } else { 0 };
+                                    Some((idx, p, score))
+                                } else {
+                                    None
+                                }
+                            })
+                            .max_by_key(|(_, _, score)| *score);
+
+                        if let Some((idx, path, _)) = best_file {
+                            used_files.insert(idx);
+                            track.file_path = Some(path.clone());
+                            track
+                                .references
+                                .retain(|r| r.ref_type != ReferenceType::Provider);
+                            track.references.push(Reference {
+                                id: None,
+                                ref_type: ReferenceType::Provider,
+                                platform: grab.provider.clone(),
+                                external_id: None,
+                                external_url: None,
+                            });
+                        }
+                    }
+                    grab_staging_dir = Some(dir);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        "Album grab failed for '{}', falling back to track-by-track: {}",
+                        album_meta.title,
+                        e
+                    );
+                }
+            }
+        }
+
         // Process each new track
         let mut new_processed_tracks = Vec::new();
         for (i, track) in new_tracks.iter().enumerate() {
@@ -1450,6 +1644,9 @@ impl DownloadService {
                 .as_ref()
                 .is_some_and(|f| f.load(Ordering::Relaxed))
             {
+                if let Some(dir) = &grab_staging_dir {
+                    let _ = tokio::fs::remove_dir_all(dir).await;
+                }
                 tracing::info!(
                     "Album sync cancelled after processing {}/{} new tracks",
                     i,
@@ -1498,6 +1695,10 @@ impl DownloadService {
             }
         }
 
+        if let Some(dir) = grab_staging_dir {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+        }
+
         tracing::info!(
             "Album \"{}\": {} downloaded, {} to validate, {} skipped, {} errors (total {})",
             album_meta.title,
@@ -1509,6 +1710,156 @@ impl DownloadService {
         );
 
         Ok(new_processed_tracks)
+    }
+
+    /// Background quality-upgrade sweep (Phase 3.2).
+    ///
+    /// Opt-out by default (`downloader.quality.auto_upgrade.enabled = false`),
+    /// unless `force = true` is passed by an explicit API/MCP trigger.
+    /// Upgrades never route a track into manual validation on failure: the
+    /// existing library file stays untouched.
+    pub async fn run_quality_upgrade_sweep(
+        &self,
+        conn: &mut SqliteConnection,
+        task_id: Option<i32>,
+        force: bool,
+        cancel_flag: Option<Arc<AtomicBool>>,
+    ) -> SoundomeResult<QualityUpgradeSweepReport> {
+        let cfg = &Config::get().downloader.quality.auto_upgrade;
+        if !cfg.enabled && !force {
+            return Ok(QualityUpgradeSweepReport {
+                skipped_disabled: true,
+                ..Default::default()
+            });
+        }
+
+        let all_tracks = self.track_service.get_all_finalized(conn)?;
+        let mut report = QualityUpgradeSweepReport {
+            scanned: all_tracks.len(),
+            ..Default::default()
+        };
+
+        let target_bps = cfg.min_bitrate_kbps * 1000;
+        let margin = Config::get().downloader.upgrade_bitrate_margin;
+        let staging_dir = PathBuf::from(&Config::get().general.temp_download_dir);
+
+        let mut candidates: Vec<(Track, shared::models::AudioQuality)> = Vec::new();
+        for track in all_tracks {
+            if track.needs_validation || track.file_path.is_none() {
+                continue;
+            }
+            if !self.library_file_present(&track) {
+                continue;
+            }
+            let Some(q) = track.audio_quality() else {
+                continue;
+            };
+            let needs_upgrade = if cfg.target_lossless {
+                !q.lossless
+            } else {
+                !q.lossless && q.bitrate_bps < target_bps
+            };
+            if needs_upgrade {
+                candidates.push((track, q));
+                if candidates.len() >= cfg.max_tracks_per_sweep {
+                    break;
+                }
+            }
+        }
+
+        report.candidates = candidates.len();
+        let total = candidates.len() as i32;
+
+        for (idx, (existing, old_quality)) in candidates.into_iter().enumerate() {
+            if cancel_flag
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+            {
+                return Err(Error::Cancelled);
+            }
+
+            let mut candidate = existing.clone();
+            if candidate.get_source().is_none() {
+                candidate.references.push(Reference {
+                    id: None,
+                    ref_type: ReferenceType::Source,
+                    platform: Platform::Spotify,
+                    external_id: None,
+                    external_url: Some(format!("soundome:upgrade:{}", existing.id.unwrap_or(0))),
+                });
+            }
+
+            let staged_name = staging_name(&candidate.title);
+            match downloader::resolve_and_download_with_providers(
+                &mut candidate,
+                &staged_name,
+                staging_dir.clone(),
+                &cfg.providers,
+            )
+            .await
+            {
+                Ok(staged_path) => {
+                    candidate.file_path = Some(staged_path.clone());
+                    let new_quality = candidate.audio_quality();
+                    let duration_ok = match (existing.duration, Track::probe_audio_duration(&staged_path)) {
+                        (Some(exp), Some(act)) => {
+                            (exp - act).abs() <= Config::get().downloader.quality.max_duration_diff_secs
+                        }
+                        _ => true,
+                    };
+
+                    let is_better = duration_ok
+                        && new_quality.is_some_and(|nq| {
+                            if nq.lossless && !old_quality.lossless {
+                                true
+                            } else if !nq.lossless && old_quality.lossless {
+                                false
+                            } else {
+                                (nq.bitrate_bps as f32) >= (old_quality.bitrate_bps as f32) * margin
+                            }
+                        });
+
+                    if is_better {
+                        if let Err(e) = self.process_track_file(&mut candidate, &staged_path).await {
+                            tracing::warn!(
+                                "Quality upgrade tag/move failed for '{}': {}",
+                                existing.display(),
+                                e
+                            );
+                            let _ = tokio::fs::remove_file(&staged_path).await;
+                            report.failed += 1;
+                        } else {
+                            if let Some(old_path) = existing.file_path.as_deref() {
+                                if candidate.file_path.as_deref() != Some(old_path) {
+                                    let _ = tokio::fs::remove_file(old_path).await;
+                                }
+                            }
+                            if let Some(tid) = existing.id {
+                                let _ = self.track_service.update(conn, tid, &candidate);
+                            }
+                            report.upgraded += 1;
+                        }
+                    } else {
+                        let _ = tokio::fs::remove_file(&staged_path).await;
+                        report.unchanged += 1;
+                    }
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        "No quality upgrade found for '{}': {}",
+                        existing.display(),
+                        e
+                    );
+                    report.unchanged += 1;
+                }
+            }
+
+            if let Some(tid) = task_id {
+                let _ = self.task_service.update_progress(conn, tid, (idx + 1) as i32, total);
+            }
+        }
+
+        Ok(report)
     }
 
     /// Ingest all audio files found in `ingest_dir`, one by one.
@@ -2307,10 +2658,15 @@ impl DownloadService {
         let (mut should_validate, mut existing_track) =
             self.enrich_metada(conn, &mut track, false).await?;
 
-        // Step 2: Try to download to staging.
+        // Step 2: Try to download to staging (unless already pre-staged by Album Grab).
         // SoundCloud DRM-protected tracks will return SoundCloudDrmProtected instead of a hard error.
-        tracing::info!("Searching and downloading track from provider (staging)");
-        let dl_result = self.download_track(&mut track).await;
+        let dl_result = if let Some(pre_staged) = track.file_path.clone().filter(|p| p.is_file()) {
+            tracing::info!("Using pre-staged file from album grab: {:?}", pre_staged);
+            Ok(pre_staged)
+        } else {
+            tracing::info!("Searching and downloading track from provider (staging)");
+            self.download_track(&mut track).await
+        };
         if downloader::spotify::is_auto_disabled_by_1649() {
             if let Err(err) = self.app_setting_repo.set(
                 conn,
@@ -2348,36 +2704,9 @@ impl DownloadService {
             }
             Err(e) => return Err(e),
         };
-        // Post-download duration sanity check on YouTube / YouTube Music fallback
-        // downloads (e.g. Spotify or SoundCloud DRM resolved through YouTube):
-        // if the downloaded audio differs significantly from the expected duration,
-        // route to manual validation instead of finalizing a wrong clip/video.
-        const YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS: i32 = 10;
+        // Post-download container, quality profile, and duration sanity check (Phase 3.1).
         if let Some(staged_path) = &file_path_opt {
-            let is_youtube_fallback = matches!(
-                track.get_source_platform(),
-                Platform::Spotify | Platform::SoundCloud
-            ) && track
-                .get_provider()
-                .is_some_and(|p| matches!(p.platform, Platform::Youtube | Platform::YoutubeMusic));
-
-            if is_youtube_fallback {
-                if let (Some(expected), Some(actual)) =
-                    (track.duration, Track::probe_audio_duration(staged_path))
-                {
-                    if (expected - actual).abs() > YOUTUBE_FALLBACK_MAX_DURATION_DIFF_SECS {
-                        tracing::warn!(
-                            "YouTube fallback audio duration mismatch for '{}': expected {}s, got {}s — routing to manual validation",
-                            track.title,
-                            expected,
-                            actual
-                        );
-                        should_validate = true;
-                        track.needs_validation = true;
-                        track.validation_reason = Some("audio_duration_mismatch".to_string());
-                    }
-                }
-            }
+            validate_staged_audio(&mut track, staged_path, &mut should_validate);
         }
 
         // Acoustic fingerprint fallback (AcoustID): when text enrichment yielded
@@ -3013,6 +3342,9 @@ impl DownloadService {
         // Move the file to the correct location
         let base_library_dir = Config::get().general.base_library_dir.clone();
         organizer::move_track_file(track, &base_library_dir)?;
+
+        // Best-effort LRCLIB synchronized lyrics sidecar (.lrc)
+        maybe_fetch_lyrics_sidecar(track).await;
 
         Ok(())
     }
