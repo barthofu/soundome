@@ -17,6 +17,7 @@ enum MetadataProvider {
     MusicBrainz(providers::musicbrainz::MusicBrainz),
     Bandcamp(providers::bandcamp::Bandcamp),
     Spotify(providers::spotify::Spotify),
+    Soundex(providers::soundex::Soundex),
 }
 
 impl MetadataProvider {
@@ -25,6 +26,7 @@ impl MetadataProvider {
             Self::MusicBrainz(p) => p.get_best_match_from_track(track).await,
             Self::Bandcamp(p) => p.get_best_match_from_track(track).await,
             Self::Spotify(p) => p.get_best_match_from_track(track).await,
+            Self::Soundex(p) => p.get_best_match_from_track(track).await,
         }
     }
 
@@ -33,6 +35,7 @@ impl MetadataProvider {
             Self::MusicBrainz(p) => p.get_matches_from_query(query).await,
             Self::Bandcamp(p) => p.get_matches_from_query(query).await,
             Self::Spotify(p) => p.get_matches_from_query(query).await,
+            Self::Soundex(p) => p.get_matches_from_query(query).await,
         }
     }
 
@@ -41,6 +44,7 @@ impl MetadataProvider {
             Self::MusicBrainz(_) => "musicbrainz",
             Self::Bandcamp(_) => "bandcamp",
             Self::Spotify(_) => "spotify",
+            Self::Soundex(_) => "soundex",
         }
     }
 }
@@ -62,6 +66,7 @@ fn build_providers_from_list(names: &[String]) -> Vec<MetadataProvider> {
             "bandcamp" => Some(MetadataProvider::Bandcamp(
                 providers::bandcamp::Bandcamp::new(),
             )),
+            "soundex" => providers::soundex::Soundex::new().map(MetadataProvider::Soundex),
             other => {
                 tracing::warn!(
                     "Unknown tagger metadata provider in config: {:?}, skipping",

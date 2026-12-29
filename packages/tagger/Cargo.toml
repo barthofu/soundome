@@ -11,6 +11,7 @@ fetcher = { path = "../fetcher" }
 tracing = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 base64 = { workspace = true }
+reqwest = { workspace = true }
 rusty-chromaprint = { workspace = true }
 serde = { workspace = true }
 
