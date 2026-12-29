@@ -65,6 +65,39 @@ const RETRY_BACKOFF_SECS: [u64; 3] = [5, 15, 30];
 /// session (until reconnect/restart) so subsequent tracks go straight to
 /// YouTube / YT Music without wasting 50s per track.
 static AUDIO_KEY_DISABLED: AtomicBool = AtomicBool::new(false);
+static AUTO_DISABLED_BY_1649: AtomicBool = AtomicBool::new(false);
+static DYNAMIC_DIRECT_AUDIO_ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Optional explicit config/env override (`downloader.prefer_spotify_audio`).
+pub fn direct_audio_config_override() -> Option<bool> {
+    config::Config::get().downloader.prefer_spotify_audio
+}
+
+/// Dynamic runtime toggle value (synced with SQLite `app_setting`, defaults to `false`).
+pub fn get_dynamic_direct_audio_enabled() -> bool {
+    DYNAMIC_DIRECT_AUDIO_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Update the in-memory dynamic runtime toggle for direct Spotify (librespot) audio.
+/// Re-enabling also resets the in-memory `librespot#1649` circuit-breaker.
+pub fn set_dynamic_direct_audio_enabled(enabled: bool) {
+    DYNAMIC_DIRECT_AUDIO_ENABLED.store(enabled, Ordering::Relaxed);
+    if enabled {
+        reset_audio_circuit_breaker();
+    }
+}
+
+/// Effective direct Spotify audio setting: `downloader.prefer_spotify_audio`
+/// takes priority when set; otherwise falls back to the dynamic toggle
+/// (which defaults to `false`).
+pub fn is_direct_audio_enabled() -> bool {
+    direct_audio_config_override().unwrap_or_else(get_dynamic_direct_audio_enabled)
+}
+
+/// True when `librespot#1649` tripped automatic disablement during this session.
+pub fn is_auto_disabled_by_1649() -> bool {
+    AUTO_DISABLED_BY_1649.load(Ordering::Relaxed)
+}
 
 /// Returns `true` when direct Spotify audio downloads are not currently tripped
 /// by the audio-key circuit-breaker.
@@ -75,6 +108,7 @@ pub fn is_audio_available() -> bool {
 /// Reset the audio-key circuit-breaker (called on Spotify login/disconnect).
 pub fn reset_audio_circuit_breaker() {
     AUDIO_KEY_DISABLED.store(false, Ordering::Relaxed);
+    AUTO_DISABLED_BY_1649.store(false, Ordering::Relaxed);
 }
 
 fn is_audio_key_error(e: &Error) -> bool {
@@ -339,9 +373,11 @@ impl Provider for Spotify {
                 Err(e) => {
                     if attempt == MAX_ATTEMPTS && is_audio_key_error(&e) {
                         AUDIO_KEY_DISABLED.store(true, Ordering::Relaxed);
+                        AUTO_DISABLED_BY_1649.store(true, Ordering::Relaxed);
+                        set_dynamic_direct_audio_enabled(false);
                         tracing::warn!(
                             "Spotify audio key refused after {MAX_ATTEMPTS} attempts for '{track_id}' \
-                             (likely librespot#1649). Disabling direct Spotify audio for this session; \
+                             (likely librespot#1649). Auto-disabled direct Spotify audio; \
                              subsequent tracks will go straight to YouTube / YT Music."
                         );
                     }

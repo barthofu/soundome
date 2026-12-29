@@ -18,6 +18,7 @@ pub struct RepositoryLayer {
     pub sync_schedule: Arc<dyn SyncScheduleRepository>,
     pub sync_settings: Arc<dyn SyncSettingsRepository>,
     pub data_quality: Arc<dyn DataQualityRepository>,
+    pub app_setting: Arc<dyn AppSettingRepository>,
 }
 
 // ================================================================================================
@@ -522,6 +523,11 @@ pub trait SyncSettingsRepository: Send + Sync {
     ) -> SoundomeResult<SyncSettings>;
     /// Record that the global cron pass ran now and compute the next run time.
     fn mark_ran(&self, conn: &mut SqliteConnection) -> SoundomeResult<()>;
+}
+
+pub trait AppSettingRepository: Send + Sync {
+    fn get(&self, conn: &mut SqliteConnection, key: &str) -> SoundomeResult<Option<String>>;
+    fn set(&self, conn: &mut SqliteConnection, key: &str, value: &str) -> SoundomeResult<()>;
 }
 
 // ================================================================================================

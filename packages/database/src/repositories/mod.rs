@@ -1,4 +1,5 @@
 pub mod album;
+pub mod app_setting;
 pub mod artist;
 pub mod data_quality;
 pub mod playlist;

@@ -38,6 +38,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    app_setting (key) {
+        key -> Text,
+        value -> Text,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     artist (id) {
         id -> Integer,
         name -> Text,
@@ -219,6 +227,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     ai_cleanup_log,
     album,
     album_ref,
+    app_setting,
     artist,
     artist_albums,
     artist_ref,

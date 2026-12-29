@@ -59,7 +59,7 @@ pub async fn search(track: &Track) -> SoundomeResult<Reference> {
     match source.platform {
         Platform::Spotify => {
             let dl_cfg = &config::Config::get().downloader;
-            if dl_cfg.prefer_spotify_audio
+            if spotify::is_direct_audio_enabled()
                 && spotify::auth::is_connected()
                 && spotify::is_audio_available()
             {
@@ -158,10 +158,13 @@ fn is_provider_enabled_and_configured(platform: &Platform) -> (bool, bool) {
     match platform {
         Platform::Soulseek => (dl_cfg.slskd.enabled, slskd::Slskd::is_configured()),
         Platform::Deemix => (dl_cfg.deemix.enabled, deemix::Deemix::is_configured()),
-        Platform::Spotify => (
-            dl_cfg.prefer_spotify_audio,
-            dl_cfg.prefer_spotify_audio && spotify::auth::is_connected() && spotify::is_audio_available(),
-        ),
+        Platform::Spotify => {
+            let enabled = spotify::is_direct_audio_enabled();
+            (
+                enabled,
+                enabled && spotify::auth::is_connected() && spotify::is_audio_available(),
+            )
+        }
         Platform::YoutubeMusic | Platform::Youtube => (true, true),
         Platform::SoundCloud => (true, true),
         _ => (false, false),

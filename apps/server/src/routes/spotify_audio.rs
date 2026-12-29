@@ -8,13 +8,19 @@
 //! into the UI, which posts it here. Once connected, tracks whose source is
 //! Spotify download directly from Spotify instead of being matched on YouTube.
 
-use downloader::spotify::auth;
-use rocket::{delete, get, http::Status, post, serde::json::Json};
+use std::sync::Arc;
+
+use domain::services::ServiceLayer;
+use downloader::spotify::{self, auth};
+use rocket::{delete, get, http::Status, patch, post, serde::json::Json};
 use rocket_okapi::openapi;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::utils::error::{CustomError, Error};
+use crate::utils::{
+    database::Db,
+    error::{CustomError, Error},
+};
 
 #[derive(Serialize, JsonSchema)]
 pub struct SpotifyAudioLogin {
@@ -28,6 +34,14 @@ pub struct SpotifyAudioStatus {
     pub connected: bool,
     /// Spotify account username the stored credentials belong to, when known.
     pub username: Option<String>,
+    /// Effective direct-audio download flag (config override if set, else dynamic toggle).
+    pub direct_audio_enabled: bool,
+    /// Dynamic runtime toggle value persisted on disk (defaults to `false`).
+    pub dynamic_enabled: bool,
+    /// Explicit override from `downloader.prefer_spotify_audio` (config.toml / env), if any.
+    pub config_override: Option<bool>,
+    /// True when `librespot#1649` tripped automatic disablement during this session.
+    pub auto_disabled: bool,
 }
 
 impl SpotifyAudioStatus {
@@ -35,6 +49,10 @@ impl SpotifyAudioStatus {
         Self {
             connected: auth::is_connected(),
             username: auth::connected_username(),
+            direct_audio_enabled: spotify::is_direct_audio_enabled(),
+            dynamic_enabled: spotify::get_dynamic_direct_audio_enabled(),
+            config_override: spotify::direct_audio_config_override(),
+            auto_disabled: spotify::is_auto_disabled_by_1649(),
         }
     }
 }
@@ -93,10 +111,40 @@ pub async fn callback(body: Json<SpotifyAudioCallback>) -> Result<Json<SpotifyAu
 
     tracing::info!("Spotify audio (librespot) connected for {username}");
 
-    Ok(Json(SpotifyAudioStatus {
-        connected: true,
-        username: Some(username),
-    }))
+    Ok(Json(SpotifyAudioStatus::current()))
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SpotifyAudioToggle {
+    pub enabled: bool,
+}
+
+/// Enable or disable direct Spotify (librespot) audio downloads at runtime.
+///
+/// Overridden by `downloader.prefer_spotify_audio` when explicitly set in
+/// `config.toml` or environment variables.
+#[openapi]
+#[patch("/providers/spotify-audio", data = "<body>")]
+pub async fn set_direct_audio(
+    body: Json<SpotifyAudioToggle>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<SpotifyAudioStatus>, Error> {
+    let enabled = body.enabled;
+    let services_for_db = services.inner().clone();
+    db.run(move |conn| {
+        services_for_db.app_setting_repo.set(
+            conn,
+            "downloader.prefer_spotify_audio",
+            if enabled { "true" } else { "false" },
+        )
+    })
+    .await
+    .map_err(|e| internal(e.to_string()))?;
+
+    spotify::set_dynamic_direct_audio_enabled(enabled);
+    tracing::info!("Spotify direct audio (librespot) dynamic toggle set to {enabled}");
+    Ok(Json(SpotifyAudioStatus::current()))
 }
 
 /// Forget the stored Spotify audio (librespot) credentials.
@@ -107,8 +155,5 @@ pub fn disconnect() -> Result<Json<SpotifyAudioStatus>, Error> {
 
     tracing::info!("Spotify audio (librespot) credentials cleared");
 
-    Ok(Json(SpotifyAudioStatus {
-        connected: false,
-        username: None,
-    }))
+    Ok(Json(SpotifyAudioStatus::current()))
 }

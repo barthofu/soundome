@@ -323,6 +323,25 @@ pub struct TaggerConfig {
     /// ENV: SOUNDOME__TAGGER__ACOUSTID_API_KEY
     #[serde(default)]
     pub acoustid_api_key: Option<String>,
+
+    /// Optional Soundex metadata server base URL (e.g. `http://localhost:8080`).
+    /// Enabled when `"soundex"` is listed in `metadata_providers`.
+    /// ENV: SOUNDOME__TAGGER__SOUNDEX_URL
+    #[serde(default)]
+    pub soundex_url: Option<String>,
+
+    /// Optional Soundex API token (`sdx_live_...` or `sdx_anon_...`) for
+    /// community submissions. When omitted and `soundex_contribute` is true,
+    /// Soundome automatically registers an anonymous Soundex client token.
+    /// ENV: SOUNDOME__TAGGER__SOUNDEX_TOKEN
+    #[serde(default)]
+    pub soundex_token: Option<String>,
+
+    /// Whether Soundome may contribute discovered tracks/links to Soundex
+    /// (using `soundex_token` if set, or an auto-registered anonymous token).
+    /// ENV: SOUNDOME__TAGGER__SOUNDEX_CONTRIBUTE
+    #[serde(default = "TaggerConfig::default_true")]
+    pub soundex_contribute: bool,
 }
 
 impl Default for TaggerConfig {
@@ -331,11 +350,17 @@ impl Default for TaggerConfig {
             metadata_providers: Self::default_providers(),
             ingest_metadata_providers: Self::default_ingest_providers(),
             acoustid_api_key: None,
+            soundex_url: None,
+            soundex_token: None,
+            soundex_contribute: true,
         }
     }
 }
 
 impl TaggerConfig {
+    fn default_true() -> bool {
+        true
+    }
     fn default_providers() -> Vec<String> {
         vec![
             "musicbrainz".to_string(),
@@ -450,14 +475,13 @@ pub struct DownloaderConfig {
     #[serde(default = "DownloaderConfig::default_upgrade_bitrate_margin")]
     pub upgrade_bitrate_margin: f32,
 
-    /// Try direct Spotify audio download via librespot before falling back to
-    /// YouTube / YT Music. Set to `false` to use the connected Spotify session
-    /// for metadata/playlists only and download audio straight from YouTube
-    /// (useful for accounts affected by `librespot#1649` audio-key refusals).
-    /// Defaults to `true`.
+    /// Optional explicit override for direct Spotify audio download via librespot.
+    /// When `Some(true/false)`, this config/env value takes priority over the
+    /// dynamic UI toggle. When `None` (default), the dynamic UI toggle applies
+    /// (which defaults to `false` due to `librespot#1649`).
     /// ENV: SOUNDOME__DOWNLOADER__PREFER_SPOTIFY_AUDIO
-    #[serde(default = "DownloaderConfig::default_prefer_spotify_audio")]
-    pub prefer_spotify_audio: bool,
+    #[serde(default)]
+    pub prefer_spotify_audio: Option<bool>,
 
     /// Fallback to YouTube / YT Music matching via yt-dlp when Spotify direct
     /// audio (librespot) is unavailable or fails (e.g. librespot#1649).
@@ -518,7 +542,7 @@ impl Default for DownloaderConfig {
             prefer_original: Self::default_prefer_original(),
             upgrade_existing: Self::default_upgrade_existing(),
             upgrade_bitrate_margin: Self::default_upgrade_bitrate_margin(),
-            prefer_spotify_audio: Self::default_prefer_spotify_audio(),
+            prefer_spotify_audio: None,
             allow_youtube_for_spotify: Self::default_allow_youtube_for_spotify(),
             youtube_require_256k: false,
             cookies_file: None,
@@ -547,9 +571,6 @@ impl DownloaderConfig {
     }
     fn default_upgrade_bitrate_margin() -> f32 {
         1.15
-    }
-    fn default_prefer_spotify_audio() -> bool {
-        true
     }
     fn default_allow_youtube_for_spotify() -> bool {
         true

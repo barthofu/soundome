@@ -272,6 +272,7 @@ pub struct DownloadService {
     task_service: Arc<TaskService>,
     #[allow(dead_code)]
     data_quality_service: Arc<super::data_quality_service::DataQualityService>,
+    app_setting_repo: Arc<dyn crate::ports::repositories::AppSettingRepository>,
 }
 
 // TODO: manage "to validate" tracks
@@ -799,6 +800,7 @@ impl DownloadService {
         playlist_service: Arc<PlaylistService>,
         task_service: Arc<TaskService>,
         data_quality_service: Arc<super::data_quality_service::DataQualityService>,
+        app_setting_repo: Arc<dyn crate::ports::repositories::AppSettingRepository>,
     ) -> Self {
         Self {
             track_service,
@@ -807,6 +809,7 @@ impl DownloadService {
             playlist_service,
             task_service,
             data_quality_service,
+            app_setting_repo,
         }
     }
 
@@ -2307,7 +2310,17 @@ impl DownloadService {
         // Step 2: Try to download to staging.
         // SoundCloud DRM-protected tracks will return SoundCloudDrmProtected instead of a hard error.
         tracing::info!("Searching and downloading track from provider (staging)");
-        let file_path_opt = match self.download_track(&mut track).await {
+        let dl_result = self.download_track(&mut track).await;
+        if downloader::spotify::is_auto_disabled_by_1649() {
+            if let Err(err) = self.app_setting_repo.set(
+                conn,
+                "downloader.prefer_spotify_audio",
+                "false",
+            ) {
+                tracing::warn!("Failed to persist auto-disable of direct Spotify audio in DB: {err}");
+            }
+        }
+        let file_path_opt = match dl_result {
             Ok(path) => Some(path),
             Err(Error::SoundCloudDrmProtected(_)) => {
                 tracing::warn!("SoundCloud track is DRM protected");

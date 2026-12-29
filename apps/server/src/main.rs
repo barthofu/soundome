@@ -187,6 +187,8 @@ fn rocket() -> _ {
         Arc::new(repositories::sync_settings::DieselSyncSettingsRepository::new());
     let data_quality_repo =
         Arc::new(repositories::data_quality::DieselDataQualityRepository::new());
+    let app_setting_repo =
+        Arc::new(repositories::app_setting::DieselAppSettingRepository::new());
 
     let repositories = Arc::new(RepositoryLayer {
         track: track_repo.clone(),
@@ -197,9 +199,28 @@ fn rocket() -> _ {
         sync_schedule: sync_schedule_repo.clone(),
         sync_settings: sync_settings_repo.clone(),
         data_quality: data_quality_repo.clone(),
+        app_setting: app_setting_repo.clone(),
     });
 
     let services = Arc::new(ServiceLayer::new(repositories));
+
+    // Hydrate runtime dynamic settings from SQLite `app_setting`.
+    {
+        let db_url = Config::get().database.url.clone();
+        let conn = &mut database::init_connection(&db_url);
+        if let Ok(Some(val)) = services
+            .app_setting_repo
+            .get(conn, "downloader.prefer_spotify_audio")
+        {
+            downloader::spotify::set_dynamic_direct_audio_enabled(val == "true");
+        }
+        if let Ok(Some(token)) = services
+            .app_setting_repo
+            .get(conn, "tagger.soundex_anon_token")
+        {
+            tagger::providers::soundex::set_cached_anon_token(token);
+        }
+    }
     let cancellation_registry = Arc::new(CancellationRegistry::new());
     // Start the serial task executor (single background worker). Every job that
     // needs the shared SQLite DB or long-running network I/O must be enqueued
@@ -575,6 +596,7 @@ fn rocket() -> _ {
                 routes::soundcloud::stream_url,
                 routes::spotify::list_likes,
                 routes::spotify_audio::get_status,
+                routes::spotify_audio::set_direct_audio,
                 routes::spotify_audio::login,
                 routes::spotify_audio::callback,
                 routes::spotify_audio::disconnect,
