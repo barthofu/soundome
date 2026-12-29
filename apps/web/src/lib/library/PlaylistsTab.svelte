@@ -20,7 +20,6 @@
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
   let loadingPlayId: number | null = $state(null);
-  let playlistView: 'columns' | 'grid' = $state('columns');
 
   // ── Scheduled sync (one-click subscribe by source_url) ──────────────────────
   let syncSchedules: SyncScheduleDto[] = $state([]);

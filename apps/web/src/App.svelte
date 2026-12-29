@@ -236,8 +236,13 @@
           {#if t.id === 'tracks' && lib.needsReviewCount > 0}
             <span class="badge badge-amber" aria-label="{lib.needsReviewCount} to review">{lib.needsReviewCount}</span>
           {/if}
-          <span class="side-count">{t.count()}</span>
+          {#if t.id !== 'all'}
+            <span class="side-count">{t.count()}</span>
+          {/if}
         </button>
+        {#if t.id === 'all'}
+          <div class="side-sep" role="separator" aria-hidden="true"></div>
+        {/if}
       {/each}
     </section>
 
@@ -754,5 +759,11 @@
       border-top: 1px solid var(--border);
       background: var(--bg);
     }
+  }
+  .side-sep {
+    height: 1px;
+    margin: 4px 10px;
+    background: var(--border);
+    opacity: 0.7;
   }
 </style>

@@ -1145,10 +1145,7 @@ mod tests {
 
     #[test]
     fn resolves_downloaded_file_via_local_path_prefix_fallback() {
-        let root = std::env::temp_dir().join(format!(
-            "soundome_slskd_test_{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("soundome_slskd_test_{}", std::process::id()));
         let target_dir = root.join("toneden");
         std::fs::create_dir_all(&target_dir).unwrap();
         let file_path = target_dir.join("3228 - Track.wav");
@@ -1168,10 +1165,8 @@ mod tests {
 
     #[test]
     fn resolves_downloaded_file_via_remapped_download_dir() {
-        let root = std::env::temp_dir().join(format!(
-            "soundome_slskd_test_remap_{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("soundome_slskd_test_remap_{}", std::process::id()));
         let target_dir = root.join("sub").join("toneden");
         std::fs::create_dir_all(&target_dir).unwrap();
         let file_path = target_dir.join("track.flac");

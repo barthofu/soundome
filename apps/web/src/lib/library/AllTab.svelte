@@ -142,6 +142,16 @@
     };
   }
 
+  function hoverItem(type: 'track' | 'album' | 'artist', id: number) {
+    lib.hoveredItem = { type, id };
+  }
+
+  function unhoverItem(type: 'track' | 'album' | 'artist', id: number) {
+    if (lib.hoveredItem?.type === type && lib.hoveredItem?.id === id) {
+      lib.hoveredItem = null;
+    }
+  }
+
   function updateHash(nextHash: string) {
     if (location.hash !== nextHash) {
       history.replaceState(null, '', nextHash);
@@ -998,6 +1008,8 @@
                 class="track-row"
                 class:playing={current}
                 class:unavailable={!t.file_path}
+                onmouseenter={() => hoverItem('track', t.id)}
+                onmouseleave={() => unhoverItem('track', t.id)}
                 onclick={() => { if (player && t.file_path) player.play(lt, playlistPlayableTracks); }}
                 oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenu(lt, playlistPlayableTracks) })}
               >
@@ -1035,6 +1047,8 @@
               class:active={selectedArtist?.id === a.id}
               role="option"
               aria-selected={selectedArtist?.id === a.id}
+              onmouseenter={() => hoverItem('artist', a.id)}
+              onmouseleave={() => unhoverItem('artist', a.id)}
               onclick={() => void selectArtist(a)}
               oncontextmenu={(e) => openContextMenu(e, { title: a.name, items: artistMenu(a) })}
             >
@@ -1056,7 +1070,7 @@
     </section>
 
     {#if selectedArtist}
-      <section class="finder-col col-gallery" aria-label="Albums">
+      <section class="finder-col col-list-mid" aria-label="Albums">
         <div class="col-header col-header-actions">
           <div class="col-header-title">
             <span class="truncate"><HighlightText text={selectedArtist.name} {query} /> — Albums</span>
@@ -1068,33 +1082,34 @@
             </button>
           </div>
         </div>
-        <div class="col-gallery-body">
+        <div class="col-list" role="listbox" aria-label="Albums">
           {#if artistAlbumsLoading}
             <p class="col-status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
           {:else if filteredArtistAlbums.length === 0}
             <p class="col-status">No albums match.</p>
           {:else}
-            <div class="mini-gallery">
-              {#each filteredArtistAlbums as al (al.id)}
-                <div
-                  class="mini-card"
-                  class:active={selectedAlbum?.id === al.id}
-                  oncontextmenu={(e) => openContextMenu(e, { title: al.title, items: albumMenu(al) })}
-                >
-                  <button type="button" class="mini-card-btn" onclick={() => void selectAlbum(al)}>
-                    <div class="cover-wrap">
-                      <PixelCover src={remoteCover(al.cover)} seed="album:{al.id}" alt={al.title} />
-                    </div>
-                    <div class="mini-card-title" title={al.title}>
-                      <HighlightText text={al.title} {query} />
-                    </div>
-                    <div class="mini-card-meta">
-                      {al.date ?? '—'} · {al.album_type}
-                    </div>
-                  </button>
-                </div>
-              {/each}
-            </div>
+            {#each filteredArtistAlbums as al (al.id)}
+              <button
+                type="button"
+                class="album-list-row"
+                class:active={selectedAlbum?.id === al.id}
+                role="option"
+                aria-selected={selectedAlbum?.id === al.id}
+                onmouseenter={() => hoverItem('album', al.id)}
+                onmouseleave={() => unhoverItem('album', al.id)}
+                onclick={() => void selectAlbum(al)}
+                oncontextmenu={(e) => openContextMenu(e, { title: al.title, items: albumMenu(al) })}
+              >
+                <span class="track-thumb">
+                  <PixelCover src={remoteCover(al.cover)} seed="album:{al.id}" alt={al.title} />
+                </span>
+                <span class="track-main">
+                  <span class="track-title"><HighlightText text={al.title} {query} /></span>
+                  <span class="track-sub">{al.date ?? '—'} · {al.album_type}</span>
+                </span>
+                <i class="pxi pxi-chevron-right row-chevron" aria-hidden="true"></i>
+              </button>
+            {/each}
           {/if}
         </div>
       </section>
@@ -1127,6 +1142,8 @@
                 class="track-row"
                 class:playing={current}
                 class:unavailable={!t.file_path}
+                onmouseenter={() => hoverItem('track', t.id)}
+                onmouseleave={() => unhoverItem('track', t.id)}
                 onclick={() => { if (player && t.file_path) player.play(t, detailPlayableTracks); }}
                 oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenu(t, detailPlayableTracks) })}
               >
@@ -1145,38 +1162,42 @@
 
   <!-- ── BRANCH: ALBUMS ─────────────────────────────────────────────────── -->
   {:else if branch === 'albums'}
-    <section class="finder-col col-gallery" aria-label="Albums">
+    <section class="finder-col col-list-wide" aria-label="Albums">
       <div class="col-header">
         <span>Albums</span>
         <span class="col-count">{filteredAllAlbums.length}</span>
       </div>
-      <div class="col-gallery-body">
+      <div class="col-list" role="listbox" aria-label="Albums">
         {#if lib.albumsLoading}
           <p class="col-status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
         {:else if filteredAllAlbums.length === 0}
           <p class="col-status">No albums match.</p>
         {:else}
-          <div class="mini-gallery">
-            {#each filteredAllAlbums as al (al.id)}
-              <div
-                class="mini-card"
-                class:active={selectedAlbum?.id === al.id}
-                oncontextmenu={(e) => openContextMenu(e, { title: al.title, items: albumMenu(al) })}
-              >
-                <button type="button" class="mini-card-btn" onclick={() => void selectAlbum(al)}>
-                  <div class="cover-wrap">
-                    <PixelCover src={remoteCover(al.cover)} seed="album:{al.id}" alt={al.title} />
-                  </div>
-                  <div class="mini-card-title" title={al.title}>
-                    <HighlightText text={al.title} {query} />
-                  </div>
-                  <div class="mini-card-meta">
-                    <HighlightText text={al.artists.map((a) => a.name).join(', ') || 'Unknown'} {query} />
-                  </div>
-                </button>
-              </div>
-            {/each}
-          </div>
+          {#each filteredAllAlbums as al (al.id)}
+            <button
+              type="button"
+              class="album-list-row"
+              class:active={selectedAlbum?.id === al.id}
+              role="option"
+              aria-selected={selectedAlbum?.id === al.id}
+              onmouseenter={() => hoverItem('album', al.id)}
+              onmouseleave={() => unhoverItem('album', al.id)}
+              onclick={() => void selectAlbum(al)}
+              oncontextmenu={(e) => openContextMenu(e, { title: al.title, items: albumMenu(al) })}
+            >
+              <span class="track-thumb">
+                <PixelCover src={remoteCover(al.cover)} seed="album:{al.id}" alt={al.title} />
+              </span>
+              <span class="track-main">
+                <span class="track-title"><HighlightText text={al.title} {query} /></span>
+                <span class="track-sub">
+                  <HighlightText text={al.artists.map((a) => a.name).join(', ') || 'Unknown'} {query} />
+                  {#if al.date} · {al.date}{/if}
+                </span>
+              </span>
+              <i class="pxi pxi-chevron-right row-chevron" aria-hidden="true"></i>
+            </button>
+          {/each}
           {#if lib.albumsHasMore}
             <div class="col-status" use:infiniteScroll={() => lib.loadMoreAlbums()}>
               {#if lib.albumsLoadingMore}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…{/if}
@@ -1219,6 +1240,8 @@
                 class="track-row"
                 class:playing={current}
                 class:unavailable={!t.file_path}
+                onmouseenter={() => hoverItem('track', t.id)}
+                onmouseleave={() => unhoverItem('track', t.id)}
                 onclick={() => { if (player && t.file_path) player.play(t, detailPlayableTracks); }}
                 oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenu(t, detailPlayableTracks) })}
               >
@@ -1265,6 +1288,8 @@
               class="track-row"
               class:playing={current}
               class:unavailable={!t.file_path}
+              onmouseenter={() => hoverItem('track', t.id)}
+              onmouseleave={() => unhoverItem('track', t.id)}
               onclick={() => { if (player && t.file_path) player.play(t, globalPlayableTracks); }}
               oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenu(t, globalPlayableTracks) })}
             >
@@ -1439,9 +1464,10 @@
 
   .col-hub { width: 176px; }
   .col-list-narrow { width: 185px; }
-  .col-list-mid { width: 220px; }
+  .col-list-mid { width: 240px; }
+  .col-list-wide { flex: 1 1 320px; min-width: 280px; }
   .col-gallery { flex: 1 1 320px; min-width: 280px; }
-  .col-tracks { width: 320px; }
+  .col-tracks { flex: 1 1 320px; min-width: 300px; }
   .col-tracks-wide { flex: 1 1 420px; min-width: 320px; }
 
   .col-header {
@@ -1459,11 +1485,15 @@
     color: var(--muted-2);
     flex-shrink: 0;
   }
-  .col-header-actions { padding: 6px 10px 6px 12px; }
+  .col-header-actions {
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 6px 12px;
+  }
   .col-header-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .col-count { font-variant-numeric: tabular-nums; opacity: 0.75; }
-  .col-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .col-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: 2px; }
 
   .icon-btn {
     display: inline-grid;
@@ -1601,12 +1631,36 @@
   .mini-card:hover .mini-play,
   .mini-play:focus-visible { opacity: 1; }
 
+  .album-list-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
+  }
+  .album-list-row:hover { background: var(--surface-2); }
+  .album-list-row.active {
+    background: var(--accent-muted);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .album-list-row.active .track-title { color: var(--accent); }
+  .album-list-row.active .row-chevron { opacity: 1; color: var(--accent); }
+
   /* ── Tracks column ────────────────────────────────────────────────────── */
   .track-row {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
+    max-width: 560px;
     padding: 7px 8px;
     border: 1px solid transparent;
     border-radius: var(--radius-control);
