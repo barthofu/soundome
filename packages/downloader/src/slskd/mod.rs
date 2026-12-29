@@ -104,6 +104,226 @@ impl Slskd {
         }
         Ok(format!("slskd reachable at {base}"))
     }
+
+    /// Search for a complete album folder on Soulseek and download all audio files
+    /// into `target_dir`. Returns `Ok(None)` if no suitable album folder is found.
+    pub async fn grab_album(
+        album_artist: &str,
+        album_title: &str,
+        expected_count: usize,
+        target_dir: &Path,
+    ) -> SoundomeResult<Option<Vec<PathBuf>>> {
+        if !Self::is_configured() {
+            return Ok(None);
+        }
+        let cfg = &Config::get().downloader.slskd;
+        let base = Self::base_url()?;
+        let api_key = Self::api_key()?;
+        let client = Self::client()?;
+
+        let query = format!("{album_artist} {album_title}").trim().to_string();
+        if query.is_empty() {
+            return Ok(None);
+        }
+
+        let timeout_secs = cfg.search_timeout_secs.max(5);
+        let req = SearchRequest {
+            search_text: query,
+            filter_responses: true,
+            search_timeout: timeout_secs * 1000,
+        };
+
+        let created: SearchStateResponse = client
+            .post(format!("{base}/api/v0/searches"))
+            .header("X-API-Key", &api_key)
+            .json(&req)
+            .send()
+            .await
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+            .error_for_status()
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+            .json()
+            .await
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+        let mut final_state = created;
+        while !final_state.is_complete && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let resp = client
+                .get(format!(
+                    "{base}/api/v0/searches/{}?includeResponses=true",
+                    final_state.id
+                ))
+                .header("X-API-Key", &api_key)
+                .send()
+                .await
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+                .error_for_status()
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+            final_state = resp
+                .json()
+                .await
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+        }
+
+        let min_files = expected_count.min(2).max(1);
+        let album_lower = album_title.to_lowercase();
+        let artist_lower = album_artist.to_lowercase();
+
+        // Group files by (username, parent_directory)
+        let mut groups: std::collections::HashMap<(&str, String), (bool, Vec<&SlskdFile>)> =
+            std::collections::HashMap::new();
+        for peer in &final_state.responses {
+            for file in &peer.files {
+                if file.is_locked {
+                    continue;
+                }
+                let Some(ext) = file_extension(&file.filename) else {
+                    continue;
+                };
+                if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+                    continue;
+                }
+                let norm = file.filename.replace('\\', "/");
+                let parent = Path::new(&norm)
+                    .parent()
+                    .and_then(|p| p.to_str())
+                    .unwrap_or("")
+                    .to_string();
+                let entry = groups
+                    .entry((&peer.username, parent))
+                    .or_insert_with(|| (peer.has_free_upload_slot, Vec::new()));
+                entry.1.push(file);
+            }
+        }
+
+        let best_group = groups
+            .into_iter()
+            .filter_map(|((username, parent), (free_slot, files))| {
+                if files.len() < min_files {
+                    return None;
+                }
+                let parent_lower = parent.to_lowercase();
+                if !parent_lower.contains(&album_lower) && !album_lower.is_empty() {
+                    return None;
+                }
+                let lossless_count = files
+                    .iter()
+                    .filter(|f| {
+                        file_extension(&f.filename)
+                            .as_deref()
+                            .is_some_and(is_lossless)
+                    })
+                    .count();
+                let mut score: i64 = (files.len() as i64) * 20 + (lossless_count as i64) * 30;
+                if parent_lower.contains(&artist_lower) {
+                    score += 40;
+                }
+                if free_slot {
+                    score += 30;
+                }
+                if expected_count > 0 && files.len() >= expected_count {
+                    score += 50;
+                }
+                Some((score, username, files))
+            })
+            .max_by_key(|(score, _, _)| *score);
+
+        let _ = client
+            .delete(format!("{base}/api/v0/searches/{}", final_state.id))
+            .header("X-API-Key", &api_key)
+            .send()
+            .await;
+
+        let Some((_, username, files)) = best_group else {
+            return Ok(None);
+        };
+
+        let items: Vec<EnqueueDownloadItem> = files
+            .iter()
+            .map(|f| EnqueueDownloadItem {
+                filename: f.filename.clone(),
+                size: f.size,
+            })
+            .collect();
+
+        client
+            .post(format!("{base}/api/v0/transfers/downloads/{username}"))
+            .header("X-API-Key", &api_key)
+            .json(&items)
+            .send()
+            .await
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+            .error_for_status()
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+
+        let dl_deadline = Instant::now() + Duration::from_secs(cfg.download_timeout_secs.max(30));
+        let wanted: std::collections::HashSet<&str> =
+            files.iter().map(|f| f.filename.as_str()).collect();
+
+        loop {
+            if Instant::now() >= dl_deadline {
+                return Err(Error::TrackDownloadFailed(
+                    "slskd album grab timed out".to_string(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+
+            let transfers: UserTransfers = client
+                .get(format!("{base}/api/v0/transfers/downloads/{username}"))
+                .header("X-API-Key", &api_key)
+                .send()
+                .await
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+                .error_for_status()
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+                .json()
+                .await
+                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+
+            let mut succeeded = 0usize;
+            for tf in transfers.directories.iter().flat_map(|d| d.files.iter()) {
+                if !wanted.contains(tf.filename.as_str()) {
+                    continue;
+                }
+                let lower = tf.state.to_lowercase();
+                if lower.contains("errored")
+                    || lower.contains("cancelled")
+                    || lower.contains("rejected")
+                    || lower.contains("timedout")
+                {
+                    return Err(Error::TrackDownloadFailed(format!(
+                        "slskd album transfer failed ({}) for {}",
+                        tf.state, tf.filename
+                    )));
+                }
+                if lower.contains("succeeded") {
+                    succeeded += 1;
+                }
+            }
+            if succeeded >= wanted.len() {
+                break;
+            }
+        }
+
+        tokio::fs::create_dir_all(target_dir).await?;
+        let mut local_files = Vec::new();
+        for f in &files {
+            if let Some(src) = resolve_downloaded_file(&f.filename, cfg) {
+                let normalized = f.filename.replace('\\', "/");
+                let name = Path::new(&normalized)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("track.flac");
+                let dst = target_dir.join(name);
+                tokio::fs::copy(&src, &dst).await?;
+                local_files.push(dst);
+            }
+        }
+
+        Ok((!local_files.is_empty()).then_some(local_files))
+    }
 }
 
 impl Default for Slskd {

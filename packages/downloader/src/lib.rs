@@ -387,6 +387,136 @@ pub async fn resolve_and_download(
     )))
 }
 
+/// Search and download a track using an explicit ordered list of provider names
+/// (used by background quality upgrades).
+pub async fn resolve_and_download_with_providers(
+    track: &mut Track,
+    file_name: &str,
+    output_dir: PathBuf,
+    provider_names: &[String],
+) -> SoundomeResult<PathBuf> {
+    let source_ref = track
+        .get_source()
+        .ok_or_else(|| Error::Custom("track source not defined".to_string()))?;
+
+    let mut errors: Vec<String> = Vec::new();
+    for raw in provider_names {
+        let Some(platform) = normalize_provider_platform(raw) else {
+            continue;
+        };
+        let (_, configured) = is_provider_enabled_and_configured(&platform);
+        if !configured {
+            continue;
+        }
+        if let Some(rem) = cooldown::remaining_secs(&platform) {
+            errors.push(format!("{:?} in cooldown ({rem}s remaining)", platform));
+            continue;
+        }
+
+        let provider_ref = match platform {
+            Platform::Soulseek => slskd::Slskd::new().search(track).await,
+            Platform::Deemix => deemix::Deemix::new().search(track).await,
+            Platform::Spotify => spotify::Spotify.search(track).await,
+            Platform::YoutubeMusic => youtube_music::YoutubeMusic::new().search(track).await,
+            Platform::Youtube => youtube::Youtube::new().search(track).await,
+            _ => continue,
+        };
+
+        let provider_ref = match provider_ref {
+            Ok(r) => r,
+            Err(e) => {
+                record_busy_if_needed(&platform, &e);
+                errors.push(format!("{:?}: {}", platform, e));
+                continue;
+            }
+        };
+
+        match download(&source_ref, &provider_ref, file_name, output_dir.clone()).await {
+            Ok(path) => {
+                track
+                    .references
+                    .retain(|r| r.ref_type != ReferenceType::Provider);
+                track.references.push(provider_ref);
+                return Ok(path);
+            }
+            Err(e) => {
+                record_busy_if_needed(&platform, &e);
+                errors.push(format!("{:?}: {}", platform, e));
+            }
+        }
+    }
+
+    Err(Error::TrackDownloadFailed(format!(
+        "No upgrade provider succeeded for '{}': {}",
+        track.display(),
+        errors.join("; ")
+    )))
+}
+
+/// Result of an album-level grab from a bulk-capable provider (`slskd` or `deemix`).
+#[derive(Debug, Clone)]
+pub struct AlbumGrabResult {
+    pub provider: Platform,
+    pub files: Vec<PathBuf>,
+}
+
+/// Try downloading a full album release in one shot via configured album-capable
+/// providers (`slskd`, `deemix`) in `downloader.provider_order`.
+/// Returns `Ok(None)` when no album release was grabbed (caller falls back to
+/// track-by-track downloads).
+pub async fn try_album_grab(
+    album_artist: &str,
+    album_title: &str,
+    expected_count: usize,
+    staging_dir: PathBuf,
+) -> SoundomeResult<Option<AlbumGrabResult>> {
+    let dl_cfg = &config::Config::get().downloader;
+    for raw in &dl_cfg.provider_order {
+        let Some(platform) = normalize_provider_platform(raw) else {
+            continue;
+        };
+        if cooldown::is_busy(&platform) {
+            continue;
+        }
+        match platform {
+            Platform::Soulseek if slskd::Slskd::is_configured() => {
+                match slskd::Slskd::grab_album(album_artist, album_title, expected_count, &staging_dir)
+                    .await
+                {
+                    Ok(Some(files)) => {
+                        return Ok(Some(AlbumGrabResult {
+                            provider: Platform::Soulseek,
+                            files,
+                        }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        record_busy_if_needed(&Platform::Soulseek, &e);
+                        tracing::warn!("slskd album grab failed for '{}': {}", album_title, e);
+                    }
+                }
+            }
+            Platform::Deemix if deemix::Deemix::is_configured() => {
+                match deemix::Deemix::grab_album(album_artist, album_title, &staging_dir).await {
+                    Ok(Some(files)) => {
+                        return Ok(Some(AlbumGrabResult {
+                            provider: Platform::Deemix,
+                            files,
+                        }));
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        record_busy_if_needed(&Platform::Deemix, &e);
+                        tracing::warn!("deemix album grab failed for '{}': {}", album_title, e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
 /// Search YouTube Music then YouTube for a matching audio source, bypassing
 /// direct Spotify audio (used as a runtime fallback when `librespot` fails, e.g. librespot#1649).
 pub async fn search_youtube_fallback(track: &Track) -> SoundomeResult<Reference> {

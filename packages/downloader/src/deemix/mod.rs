@@ -242,6 +242,153 @@ impl Deemix {
             .unwrap_or("unknown");
         Ok(format!("deemix connected as {user} (v{version}) at {base}"))
     }
+
+    /// Search for a complete album on Deezer via deemix and download all its
+    /// tracks into `target_dir`. Returns `Ok(None)` if no matching album is found.
+    pub async fn grab_album(
+        album_artist: &str,
+        album_title: &str,
+        target_dir: &Path,
+    ) -> SoundomeResult<Option<Vec<PathBuf>>> {
+        if !Self::is_configured() {
+            return Ok(None);
+        }
+        let cfg = &Config::get().downloader.deemix;
+        let base = Self::base_url()?;
+        let client = Self::client()?;
+        let connected = Self::require_session(&client, &base).await?;
+        let bitrate = Self::effective_bitrate();
+
+        let query = format!("{album_artist} {album_title}").trim().to_string();
+        if query.is_empty() {
+            return Ok(None);
+        }
+
+        let resp: AlbumSearchResponse = Self::get_json_with_query(
+            &client,
+            &base,
+            "/api/search",
+            &[
+                ("term", query.as_str()),
+                ("type", "album"),
+                ("start", "0"),
+                ("nb", "5"),
+            ],
+        )
+        .await?;
+
+        let best = resp
+            .data
+            .iter()
+            .filter_map(|alb| {
+                if alb.id.is_empty() {
+                    return None;
+                }
+                let t_sim = string_similarity(
+                    &alb.title.to_lowercase(),
+                    &album_title.to_lowercase(),
+                    SimilarityAlgorithm::Smart,
+                );
+                let a_sim = alb
+                    .artist
+                    .as_ref()
+                    .map(|a| {
+                        string_similarity(
+                            &a.name.to_lowercase(),
+                            &album_artist.to_lowercase(),
+                            SimilarityAlgorithm::Smart,
+                        )
+                    })
+                    .unwrap_or(0.0);
+                (t_sim >= 0.65 && (album_artist.is_empty() || a_sim >= 0.55))
+                    .then_some((alb, (t_sim * 100.0 + a_sim * 80.0) as i64))
+            })
+            .max_by_key(|(_, s)| *s)
+            .map(|(alb, _)| alb);
+
+        let Some(album) = best else {
+            return Ok(None);
+        };
+
+        let album_url = if album.link.trim().is_empty() {
+            format!("https://www.deezer.com/album/{}", album.id)
+        } else {
+            album.link.trim().to_string()
+        };
+
+        let add_resp: AddToQueueResponse = Self::post_json(
+            &client,
+            &base,
+            "/api/addToQueue",
+            &AddToQueueRequest {
+                url: &album_url,
+                bitrate,
+            },
+        )
+        .await?;
+
+        if add_resp.result != Some(true) {
+            return Err(Error::TrackDownloadFailed(describe_queue_error(
+                add_resp.errid.as_deref(),
+                connected.current_user.as_ref(),
+                bitrate,
+            )));
+        }
+
+        let uuid = format!("album_{}_{}", album.id.trim(), bitrate);
+        let deadline = Instant::now() + Duration::from_secs(cfg.download_timeout_secs.max(30));
+        let remote_files = loop {
+            if Instant::now() >= deadline {
+                return Err(Error::TrackDownloadFailed(format!(
+                    "deemix album download timed out for {album_url}"
+                )));
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+
+            let queue_resp: QueueResponse =
+                Self::get_json(&client, &base, "/api/getQueue").await?;
+            let Some(item) = queue_resp.queue.get(&uuid) else {
+                continue;
+            };
+            if item.failed > 0 && item.downloaded == 0 {
+                return Err(Error::TrackDownloadFailed(format!(
+                    "deemix album failed for {album_url}: {:?}",
+                    item.errors
+                )));
+            }
+            let status_lower = item.status.to_lowercase();
+            if status_lower.contains("completed") && !item.files.is_empty() {
+                break item
+                    .files
+                    .iter()
+                    .map(|f| f.path.trim().to_string())
+                    .filter(|p| !p.is_empty())
+                    .collect::<Vec<_>>();
+            }
+        };
+
+        let _ = client
+            .post(format!("{base}/api/removeFromQueue?uuid={uuid}"))
+            .send()
+            .await;
+
+        tokio::fs::create_dir_all(target_dir).await?;
+        let mut local_files = Vec::new();
+        for remote in &remote_files {
+            if let Some(src) = resolve_downloaded_file(remote, cfg) {
+                let normalized = remote.replace('\\', "/");
+                let name = Path::new(&normalized)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("track.flac");
+                let dst = target_dir.join(name);
+                tokio::fs::copy(&src, &dst).await?;
+                local_files.push(dst);
+            }
+        }
+
+        Ok((!local_files.is_empty()).then_some(local_files))
+    }
 }
 
 impl Default for Deemix {
@@ -294,6 +441,24 @@ struct SearchResponse {
     error: Option<String>,
     #[serde(default)]
     data: Vec<DeemixTrack>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AlbumSearchResponse {
+    #[serde(default)]
+    data: Vec<DeemixAlbum>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DeemixAlbum {
+    #[serde(deserialize_with = "deserialize_id")]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    link: String,
+    #[serde(default)]
+    artist: Option<DeemixArtist>,
 }
 
 #[derive(Debug, Deserialize)]
