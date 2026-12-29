@@ -247,60 +247,29 @@ fn rocket() -> _ {
         cancellation_registry.clone(),
     ));
 
-    // Automatic recovery of stale tasks (Pending/Running from previous run) is disabled.
-    // Stale tasks can be retried manually via the /api/tasks/{id}/retry endpoint or the UI.
-    // This ensures operators have full control over task resumption and prevents unexpected
-    // behavior after server restarts.
-    //
-    // To re-enable automatic recovery, uncomment the block below and recompile:
-    /*
+    // Automatic re-enqueueing of stale tasks (Pending/Running from previous run) is disabled.
+    // Instead, mark any task left in `Running` status as `Failed` at boot so the UI accurately
+    // reflects that nothing is running. Stale tasks can be retried manually via the
+    // /api/tasks/{id}/retry endpoint or the UI.
     {
         let db_url = Config::get().database.url.clone();
         let conn = &mut database::init_connection(&db_url);
         match services.task_service.get_stale_running(conn) {
             Ok(stale_tasks) if !stale_tasks.is_empty() => {
                 tracing::warn!(
-                    "Found {} stale Running task(s) from previous run, re-enqueueing",
+                    "Found {} stale Running task(s) from previous run, marking as failed",
                     stale_tasks.len()
                 );
                 for task in stale_tasks {
-                    let task_id = match task.id {
-                        Some(id) => id,
-                        None => continue,
-                    };
-                    let url = task.payload.clone();
-                    let url = serde_json::from_str::<serde_json::Value>(&url)
-                        .ok()
-                        .and_then(|v| v.get("url")?.as_str().map(String::from));
-                    let Some(url) = url else {
-                        tracing::warn!("Task {} has no url in payload, marking as failed", task_id);
-                        let _ =
-                            services
-                                .task_service
-                                .set_failed(conn, task_id, "no url in payload");
+                    let Some(task_id) = task.id else {
                         continue;
                     };
-
-                    if let Err(e) = services.task_service.reset_for_retry(conn, task_id) {
-                        tracing::error!("Failed to reset task {} for retry: {}", task_id, e);
-                        continue;
-                    }
-
-                    let cancel_flag = cancellation_registry.register(task_id);
-                    tracing::info!("Re-enqueueing stale task {} for URL {}", task_id, url);
-                    match task.task_type {
-                        shared::models::TaskType::SyncArtist => {
-                            task_executor.enqueue_artist_sync(task_id, url, cancel_flag);
-                        }
-                        shared::models::TaskType::SyncAlbum => {
-                            task_executor.enqueue_album_sync(task_id, url, cancel_flag);
-                        }
-                        shared::models::TaskType::ReferenceAudit => {
-                            task_executor.enqueue_reference_audit(task_id, cancel_flag);
-                        }
-                        _ => {
-                            task_executor.enqueue_playlist_sync(task_id, url, cancel_flag);
-                        }
+                    if let Err(e) = services.task_service.set_failed(
+                        conn,
+                        task_id,
+                        "Interrupted by server restart",
+                    ) {
+                        tracing::error!("Failed to mark stale task {} as failed: {}", task_id, e);
                     }
                 }
             }
@@ -308,7 +277,6 @@ fn rocket() -> _ {
             Err(e) => tracing::error!("Failed to check for stale tasks at boot: {}", e),
         }
     }
-    */
 
     // Spawn the background sync scheduler (checks every 60 seconds).
     // A single global cron (`sync_settings`) decides *when* to run; when due,
