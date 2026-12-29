@@ -80,7 +80,9 @@ export type TaskType =
   | 'IngestDir'
   | 'ReferenceAudit'
   | 'EmbedArtworkBackfill'
-  | 'FingerprintBackfill';
+  | 'FingerprintBackfill'
+  | 'QualityUpgrade'
+  | 'LyricsBackfill';
 
 export interface TaskTrackErrorDto {
   track: string;

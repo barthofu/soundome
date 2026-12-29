@@ -305,6 +305,18 @@ pub fn catalog() -> Vec<Tool> {
             vec![bp("force", Ty::Bool, "Run even when downloader.quality.auto_upgrade.enabled is false")],
             false,
         ),
+        http(
+            "list_missing_lyrics",
+            "List finalized library tracks that lack a .lrc lyrics sidecar (paginated).",
+            M::GET, "/library/missing-lyrics",
+            vec![
+                qp("limit", Ty::Int, "Page size (default 50, max 200)"),
+                qp("offset", Ty::Int, "Offset for pagination (default 0)"),
+                qp("q", Ty::Str, "Optional case-insensitive filter on title, artist, or album"),
+            ],
+            false,
+        ),
+        http("backfill_lyrics", "Start a background LRCLIB lyrics backfill for tracks missing a .lrc sidecar.", M::POST, "/library/backfill-lyrics", vec![], false),
     ]
 }
 

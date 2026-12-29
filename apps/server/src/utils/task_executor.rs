@@ -85,6 +85,10 @@ pub enum QueuedJob {
         force: bool,
         cancel_flag: Arc<AtomicBool>,
     },
+    /// One-shot: fetch synchronized `.lrc` lyrics via LRCLIB for tracks missing one.
+    BackfillLyrics {
+        task_id: i32,
+    },
 }
 
 /// Handle used by producers to enqueue jobs on the shared serial worker.
@@ -196,6 +200,12 @@ impl TaskExecutor {
             force,
             cancel_flag,
         });
+    }
+
+    /// Enqueue a one-shot LRCLIB lyrics backfill (tracked by `task_id`).
+    /// Non-blocking.
+    pub fn enqueue_backfill_lyrics(&self, task_id: i32) {
+        self.send(QueuedJob::BackfillLyrics { task_id });
     }
 
     fn send(&self, job: QueuedJob) {
@@ -346,6 +356,17 @@ async fn run_job(
                 .await;
             if let Ok(report) = &result {
                 tracing::info!("Quality upgrade sweep finished: {:?}", report);
+            }
+            finalize_task(services, registry, conn, task_id, result.map(|_| ()));
+        }
+        QueuedJob::BackfillLyrics { task_id } => {
+            mark_running(services, conn, task_id);
+            let result = services
+                .download_service
+                .backfill_lyrics(conn, Some(task_id))
+                .await;
+            if let Ok(summary) = &result {
+                tracing::info!("Lyrics backfill finished: {:?}", summary);
             }
             finalize_task(services, registry, conn, task_id, result.map(|_| ()));
         }

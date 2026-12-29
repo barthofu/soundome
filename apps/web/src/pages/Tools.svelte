@@ -1,10 +1,11 @@
 <script lang="ts">
   import BackfillPanel from '../lib/BackfillPanel.svelte';
   import MissingFiles from '../lib/MissingFiles.svelte';
+  import MissingLyrics from '../lib/MissingLyrics.svelte';
   import { runNavigation } from '../lib/navigation-motion';
-  import { embedArtwork, backfillFingerprints } from '../lib/api';
+  import { embedArtwork, backfillFingerprints, backfillLyrics } from '../lib/api';
 
-  type Tab = 'artwork' | 'fingerprints' | 'missing';
+  type Tab = 'artwork' | 'fingerprints' | 'lyrics' | 'missing';
 
   let {
     initialTab = 'artwork',
@@ -34,6 +35,9 @@
     </button>
     <button class="tab" class:active={activeTab === 'fingerprints'} onclick={() => switchTab('fingerprints')}>
       <i class="pxi pxi-audio-waveform" aria-hidden="true"></i>Fingerprints
+    </button>
+    <button class="tab" class:active={activeTab === 'lyrics'} onclick={() => switchTab('lyrics')}>
+      <i class="pxi pxi-music" aria-hidden="true"></i>Lyrics
     </button>
     <button class="tab" class:active={activeTab === 'missing'} onclick={() => switchTab('missing')}>
       <i class="pxi pxi-unlink" aria-hidden="true"></i>Missing files
@@ -67,6 +71,22 @@
         note="Runs in the background and is idempotent: already-fingerprinted tracks are skipped, so re-running is cheap. Expect roughly a second or two per track."
         start={backfillFingerprints}
       />
+    </section>
+  {/if}
+
+  {#if activeTab === 'lyrics'}
+    <section class="tab-content">
+      <BackfillPanel
+        title="Backfill lyrics"
+        description="Fetch synchronized (.lrc) or plain lyrics from LRCLIB for every library track that does not have a .lrc sidecar yet. Sidecar files are written next to each audio file for Navidrome and Jellyfin."
+        icon="music"
+        taskType="LyricsBackfill"
+        okLabel="fetched"
+        skipHint="Skipped = the track already has a .lrc sidecar, no lyrics were found on LRCLIB, or the audio file is missing."
+        note="Runs in the background on the shared task queue and is idempotent: tracks that already have a .lrc file are skipped."
+        start={backfillLyrics}
+      />
+      <MissingLyrics />
     </section>
   {/if}
 

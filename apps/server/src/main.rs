@@ -589,6 +589,8 @@ fn rocket() -> _ {
                 routes::library::ingest_session,
                 routes::library::embed_artwork,
                 routes::library::backfill_fingerprints,
+                routes::library::missing_lyrics,
+                routes::library::backfill_lyrics,
                 routes::library::missing_files,
                 routes::library::resync_track,
                 routes::storage::storage_stats,

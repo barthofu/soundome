@@ -914,6 +914,48 @@ export async function backfillFingerprints(): Promise<{ task_id: number }> {
   return res.json();
 }
 
+export interface MissingLyricsTrackDto {
+  id: number;
+  title: string;
+  artists: string[];
+  album: string | null;
+  file_path: string;
+}
+
+export interface MissingLyricsPageDto {
+  total: number;
+  limit: number;
+  offset: number;
+  items: MissingLyricsTrackDto[];
+}
+
+/** List finalized library tracks whose audio file has no `.lrc` lyrics sidecar (paginated). */
+export async function getMissingLyricsTracks(
+  opts: { limit?: number; offset?: number; q?: string } = {},
+): Promise<MissingLyricsPageDto> {
+  const params = new URLSearchParams();
+  if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  if (opts.offset !== undefined) params.set('offset', String(opts.offset));
+  if (opts.q?.trim()) params.set('q', opts.q.trim());
+  const qs = params.toString();
+  const res = await fetch(`${BASE}/library/missing-lyrics${qs ? `?${qs}` : ''}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+/** Start a one-shot pass that fetches `.lrc` lyrics via LRCLIB for tracks missing one. */
+export async function backfillLyrics(): Promise<{ task_id: number }> {
+  const res = await fetch(`${BASE}/library/backfill-lyrics`, { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
 export interface MissingTrackDto {
   id: number | null;
   title: string;

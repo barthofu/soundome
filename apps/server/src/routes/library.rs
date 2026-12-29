@@ -535,6 +535,58 @@ pub async fn backfill_fingerprints(
     Ok(Json(serde_json::json!({ "task_id": task_id })))
 }
 
+/// List finalized library tracks whose audio file exists on disk but lacks a
+/// `.lrc` lyrics sidecar (paginated, with optional `q` filter).
+#[openapi(tag = "library")]
+#[get("/library/missing-lyrics?<limit>&<offset>&<q>")]
+pub async fn missing_lyrics(
+    limit: Option<usize>,
+    offset: Option<usize>,
+    q: Option<String>,
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+) -> Result<Json<domain::services::download_service::MissingLyricsPage>, Error> {
+    let services = Arc::clone(services);
+    let limit = limit.unwrap_or(50);
+    let offset = offset.unwrap_or(0);
+    let page = db
+        .run(move |conn| {
+            services
+                .download_service
+                .list_tracks_missing_lyrics(conn, limit, offset, q.as_deref())
+        })
+        .await
+        .map_err(Error::from)?;
+    Ok(Json(page))
+}
+
+/// Fetch synchronized `.lrc` lyrics from LRCLIB for every finalized library
+/// track that lacks a `.lrc` sidecar. Runs in the background on the serial
+/// task queue.
+#[openapi(tag = "library")]
+#[post("/library/backfill-lyrics")]
+pub async fn backfill_lyrics(
+    db: Db,
+    services: &rocket::State<Arc<ServiceLayer>>,
+    executor: &rocket::State<Arc<TaskExecutor>>,
+) -> Result<Json<serde_json::Value>, Error> {
+    let services = Arc::clone(services);
+    let executor = Arc::clone(executor);
+    let task = db
+        .run(move |conn| {
+            services.task_service.create_backfill(
+                conn,
+                shared::models::TaskType::LyricsBackfill,
+                "Backfill lyrics",
+            )
+        })
+        .await
+        .map_err(Error::from)?;
+    let task_id = task.id.expect("created task must have an id");
+    executor.enqueue_backfill_lyrics(task_id);
+    Ok(Json(serde_json::json!({ "task_id": task_id })))
+}
+
 /// Library-wide acoustic dedup: for each song, keep the best COMPLETE copy and
 /// remove the rest. `apply=false` (the default) returns the plan without deleting
 /// anything - always dry-run it first and review the removals. Runs synchronously

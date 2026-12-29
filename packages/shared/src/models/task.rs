@@ -110,6 +110,8 @@ pub enum TaskType {
     FingerprintBackfill,
     /// Background quality upgrade sweep over finalized library tracks.
     QualityUpgrade,
+    /// One-shot: fetch synchronized `.lrc` lyrics via LRCLIB for tracks missing one.
+    LyricsBackfill,
 }
 
 impl TaskType {
@@ -125,6 +127,7 @@ impl TaskType {
             "EmbedArtworkBackfill" => TaskType::EmbedArtworkBackfill,
             "FingerprintBackfill" => TaskType::FingerprintBackfill,
             "QualityUpgrade" => TaskType::QualityUpgrade,
+            "LyricsBackfill" => TaskType::LyricsBackfill,
             _ => TaskType::DownloadTrack,
         }
     }

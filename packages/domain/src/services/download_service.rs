@@ -39,6 +39,34 @@ pub struct QualityUpgradeSweepReport {
     pub failed: usize,
 }
 
+/// Summary of a one-shot LRCLIB lyrics backfill pass.
+#[derive(Debug, Clone, Default, serde::Serialize, schemars::JsonSchema)]
+pub struct LyricsBackfillSummary {
+    pub total: usize,
+    pub fetched: usize,
+    pub skipped: usize,
+    pub errors: usize,
+}
+
+/// A finalized library track that has an audio file on disk but no `.lrc` sidecar.
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct MissingLyricsTrack {
+    pub id: i32,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub file_path: String,
+}
+
+/// Paginated response for tracks missing a `.lrc` lyrics sidecar.
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct MissingLyricsPage {
+    pub total: usize,
+    pub limit: usize,
+    pub offset: usize,
+    pub items: Vec<MissingLyricsTrack>,
+}
+
 /// Best-effort fetch of synchronized `.lrc` lyrics via LRCLIB (Phase 4.2).
 async fn maybe_fetch_lyrics_sidecar(track: &Track) {
     if !Config::get().tagger.fetch_lyrics {
@@ -418,6 +446,149 @@ impl DownloadService {
             ..Default::default()
         };
         let _ = self.task_service.update_stats(conn, tid, &stats);
+    }
+
+    /// List finalized library tracks whose audio file exists on disk but has no
+    /// `.lrc` lyrics sidecar beside it, paginated and optionally filtered by `query`.
+    pub fn list_tracks_missing_lyrics(
+        &self,
+        conn: &mut SqliteConnection,
+        limit: usize,
+        offset: usize,
+        query: Option<&str>,
+    ) -> SoundomeResult<MissingLyricsPage> {
+        let limit = limit.clamp(1, 200);
+        let q = query
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_lowercase());
+
+        let tracks = self.track_service.get_all_finalized(conn)?;
+        let mut total = 0usize;
+        let mut items = Vec::with_capacity(limit);
+
+        for track in tracks {
+            let Some(path) = track.file_path.as_deref() else {
+                continue;
+            };
+            if !path.is_file() || path.with_extension("lrc").exists() {
+                continue;
+            }
+            if let Some(ref needle) = q {
+                let title_match = track.title.to_lowercase().contains(needle);
+                let artist_match = track
+                    .artists
+                    .iter()
+                    .any(|a| a.name.to_lowercase().contains(needle));
+                let album_match = track
+                    .album
+                    .as_ref()
+                    .is_some_and(|a| a.title.to_lowercase().contains(needle));
+                if !title_match && !artist_match && !album_match {
+                    continue;
+                }
+            }
+            if total >= offset && items.len() < limit {
+                items.push(MissingLyricsTrack {
+                    id: track.id.unwrap_or(0),
+                    title: track.title,
+                    artists: track.artists.into_iter().map(|a| a.name).collect(),
+                    album: track.album.map(|a| a.title),
+                    file_path: path.to_string_lossy().to_string(),
+                });
+            }
+            total += 1;
+        }
+
+        Ok(MissingLyricsPage {
+            total,
+            limit,
+            offset,
+            items,
+        })
+    }
+
+    /// One-shot maintenance pass: fetch synchronized `.lrc` lyrics from LRCLIB
+    /// for every finalized library track that lacks a `.lrc` sidecar.
+    pub async fn backfill_lyrics(
+        &self,
+        conn: &mut SqliteConnection,
+        task_id: Option<i32>,
+    ) -> SoundomeResult<LyricsBackfillSummary> {
+        let tracks = self.track_service.get_all_finalized(conn)?;
+        let total = tracks.len();
+        let mut s = LyricsBackfillSummary {
+            total,
+            ..Default::default()
+        };
+        tracing::info!("Lyrics backfill: starting over {} tracks", total);
+        self.report_backfill(conn, task_id, "lyrics", 0, total, 0, 0, 0);
+
+        for (i, track) in tracks.into_iter().enumerate() {
+            self.report_backfill(
+                conn,
+                task_id,
+                "lyrics",
+                i,
+                total,
+                s.fetched as i32,
+                s.skipped as i32,
+                s.errors as i32,
+            );
+
+            let Some(path) = track.file_path.as_deref() else {
+                s.skipped += 1;
+                continue;
+            };
+            if !path.is_file() || path.with_extension("lrc").exists() {
+                s.skipped += 1;
+                continue;
+            }
+
+            match tagger::lrclib::fetch_lyrics(&track).await {
+                Ok(Some(res)) => {
+                    if let Some(content) = res.synced.as_deref().or(res.plain.as_deref()) {
+                        match tagger::lrclib::write_lrc_sidecar(path, content) {
+                            Ok(Some(_)) => s.fetched += 1,
+                            Ok(None) => s.skipped += 1,
+                            Err(e) => {
+                                tracing::warn!(
+                                    "Lyrics backfill: failed to write .lrc for '{}': {}",
+                                    track.title,
+                                    e
+                                );
+                                s.errors += 1;
+                            }
+                        }
+                    } else {
+                        s.skipped += 1;
+                    }
+                }
+                Ok(None) => {
+                    s.skipped += 1;
+                }
+                Err(e) => {
+                    tracing::debug!(
+                        "Lyrics backfill: LRCLIB lookup failed for '{}': {}",
+                        track.display(),
+                        e
+                    );
+                    s.errors += 1;
+                }
+            }
+        }
+
+        self.report_backfill(
+            conn,
+            task_id,
+            "lyrics",
+            total,
+            total,
+            s.fetched as i32,
+            s.skipped as i32,
+            s.errors as i32,
+        );
+        Ok(s)
     }
 
     /// One-shot maintenance pass: embed cover art into every library file that
