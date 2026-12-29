@@ -679,6 +679,14 @@ pub struct SlskdConfig {
     /// Transfer completion timeout in seconds. Defaults to 300.
     #[serde(default = "SlskdConfig::default_download_timeout_secs")]
     pub download_timeout_secs: u64,
+    /// Maximum time in seconds to wait while a transfer remains queued remotely before
+    /// cancelling and falling back to another provider. Defaults to 25.
+    #[serde(default = "SlskdConfig::default_queue_timeout_secs")]
+    pub queue_timeout_secs: u64,
+    /// Maximum remote peer queue length accepted when the peer has no free upload slot.
+    /// Defaults to `Some(100)` (`0` or `None` disables the limit).
+    #[serde(default = "SlskdConfig::default_max_queue_length")]
+    pub max_queue_length: Option<u32>,
     /// Minimum accepted bitrate in kbps for lossy files (e.g. 256 or 320).
     pub min_bitrate_kbps: Option<u32>,
     /// Prefer lossless files (FLAC/WAV/AIFF/ALAC) over lossy ones. Defaults to `true`.
@@ -697,6 +705,8 @@ impl Default for SlskdConfig {
             local_path_prefix: None,
             search_timeout_secs: Self::default_search_timeout_secs(),
             download_timeout_secs: Self::default_download_timeout_secs(),
+            queue_timeout_secs: Self::default_queue_timeout_secs(),
+            max_queue_length: Self::default_max_queue_length(),
             min_bitrate_kbps: None,
             prefer_lossless: Self::default_prefer_lossless(),
         }
@@ -709,6 +719,12 @@ impl SlskdConfig {
     }
     fn default_download_timeout_secs() -> u64 {
         300
+    }
+    fn default_queue_timeout_secs() -> u64 {
+        25
+    }
+    fn default_max_queue_length() -> Option<u32> {
+        Some(100)
     }
     fn default_prefer_lossless() -> bool {
         true

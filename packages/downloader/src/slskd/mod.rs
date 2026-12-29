@@ -4,10 +4,12 @@
 //! using the shared proxy-aware `HttpClientBuilder`.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use config::Config;
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use shared::{
     errors::Error,
@@ -16,11 +18,28 @@ use shared::{
     types::SoundomeResult,
     utils::string::{string_similarity, SimilarityAlgorithm},
 };
+use tokio::sync::Semaphore;
 
 use crate::Provider;
 
 const AUDIO_EXTENSIONS: &[&str] = &["flac", "wav", "aiff", "aif", "alac", "m4a", "mp3", "ogg", "opus"];
 const LOSSLESS_EXTENSIONS: &[&str] = &["flac", "wav", "aiff", "aif", "alac"];
+
+/// `slskd` runs at most 2 concurrent Soulseek searches internally (`maximumConcurrentSearches = 2`);
+/// additional searches are queued server-side and burn their `searchTimeout` while waiting.
+const SLSKD_SEARCH_SLOTS: usize = 2;
+const SEARCH_START_ATTEMPTS: usize = 3;
+const SEARCH_START_RETRY_DELAY: Duration = Duration::from_secs(2);
+const STATUS_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const RESPONSE_SETTLE_BUDGET: Duration = Duration::from_secs(8);
+const RESPONSE_SETTLE_INTERVAL: Duration = Duration::from_millis(600);
+const EMPTY_CONFIRMATION_BUDGET: Duration = Duration::from_secs(4);
+const SEARCH_CEILING_GRACE: Duration = Duration::from_secs(10);
+
+fn search_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| Arc::new(Semaphore::new(SLSKD_SEARCH_SLOTS)))
+}
 
 pub struct Slskd;
 
@@ -108,6 +127,14 @@ struct SearchStateResponse {
     #[serde(default)]
     is_complete: bool,
     #[serde(default)]
+    ended_at: Option<String>,
+    #[serde(default)]
+    response_count: usize,
+    #[serde(default)]
+    file_count: usize,
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
     responses: Vec<SearchPeerResponse>,
 }
 
@@ -117,6 +144,8 @@ struct SearchPeerResponse {
     username: String,
     #[serde(default)]
     has_free_upload_slot: bool,
+    #[serde(default)]
+    queue_length: u32,
     #[serde(default)]
     upload_speed: u64,
     #[serde(default)]
@@ -161,9 +190,13 @@ struct TransferDirectory {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TransferFile {
+    #[serde(default)]
+    id: Option<String>,
     filename: String,
     #[serde(default)]
     state: String,
+    #[serde(default)]
+    bytes_transferred: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,9 +234,17 @@ fn score_candidate(
     file: &SlskdFile,
     prefer_lossless: bool,
     min_bitrate_kbps: Option<u32>,
+    max_queue_length: Option<u32>,
 ) -> Option<i64> {
     if file.is_locked {
         return None;
+    }
+    if !peer.has_free_upload_slot {
+        if let Some(max_q) = max_queue_length.filter(|&m| m > 0) {
+            if peer.queue_length > max_q {
+                return None;
+            }
+        }
     }
     let ext = file_extension(&file.filename)?;
     if !AUDIO_EXTENSIONS.contains(&ext.as_str()) {
@@ -254,6 +295,8 @@ fn score_candidate(
     }
     if peer.has_free_upload_slot {
         score += 30;
+    } else if peer.queue_length > 0 {
+        score -= (peer.queue_length.min(200) / 5) as i64;
     }
     if lossless {
         score += if prefer_lossless { 60 } else { 20 };
@@ -332,6 +375,218 @@ fn resolve_downloaded_file(remote_filename: &str, cfg: &config::models::SlskdCon
     direct.is_file().then_some(direct)
 }
 
+fn found_something(state: &SearchStateResponse) -> bool {
+    state.response_count > 0
+        || state.file_count > 0
+        || state
+            .state
+            .as_deref()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("limitreached"))
+}
+
+async fn start_search_with_retry(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    req: &SearchRequest,
+) -> SoundomeResult<SearchStateResponse> {
+    for attempt in 1..=SEARCH_START_ATTEMPTS {
+        let resp = client
+            .post(format!("{base}/api/v0/searches"))
+            .header("X-API-Key", api_key)
+            .json(req)
+            .send()
+            .await
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS && attempt < SEARCH_START_ATTEMPTS {
+            tracing::debug!(
+                attempt,
+                "slskd was busy starting another search (429), retrying in {}s",
+                SEARCH_START_RETRY_DELAY.as_secs()
+            );
+            tokio::time::sleep(SEARCH_START_RETRY_DELAY).await;
+            continue;
+        }
+
+        return resp
+            .error_for_status()
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+            .json()
+            .await
+            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()));
+    }
+
+    Err(Error::Http(
+        "slskd".to_string(),
+        "exhausted search start retries".to_string(),
+    ))
+}
+
+async fn get_search_state(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    search_id: &str,
+    include_responses: bool,
+) -> SoundomeResult<SearchStateResponse> {
+    client
+        .get(format!(
+            "{base}/api/v0/searches/{search_id}?includeResponses={include_responses}"
+        ))
+        .header("X-API-Key", api_key)
+        .send()
+        .await
+        .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+        .error_for_status()
+        .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
+        .json()
+        .await
+        .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))
+}
+
+/// Poll `slskd` with `includeResponses=false` until the search completes and `ended_at`
+/// is recorded (signaling that responses have been flushed to `slskd`'s store) or the
+/// settle budget elapses. Drops `slot_permit` as soon as `is_complete` becomes `true` so
+/// the next queued search can use `slskd`'s search slot while this one settles.
+async fn wait_for_search_end(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    search_id: &str,
+    ceiling: Duration,
+    mut slot_permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> SoundomeResult<Option<SearchStateResponse>> {
+    let started = Instant::now();
+    let mut completed_at: Option<Instant> = None;
+
+    loop {
+        let status = get_search_state(client, base, api_key, search_id, false).await?;
+
+        if status.is_complete && completed_at.is_none() {
+            completed_at = Some(Instant::now());
+            drop(slot_permit.take());
+        }
+
+        if status.ended_at.is_some()
+            || completed_at.is_some_and(|t| t.elapsed() >= RESPONSE_SETTLE_BUDGET)
+        {
+            return Ok(Some(status));
+        }
+
+        if completed_at.is_none() && started.elapsed() >= ceiling {
+            return Ok(None);
+        }
+
+        tokio::time::sleep(STATUS_POLL_INTERVAL).await;
+    }
+}
+
+/// Fetch responses once `slskd` has finished writing them, or poll until the response
+/// count settles when `ended_at` was not yet observed (`slskd` write-behind).
+async fn fetch_settled_responses(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    ended: SearchStateResponse,
+) -> SearchStateResponse {
+    let search_id = ended.id.clone();
+
+    if ended.ended_at.is_some() {
+        let started = Instant::now();
+        while started.elapsed() < RESPONSE_SETTLE_BUDGET {
+            match get_search_state(client, base, api_key, &search_id, true).await {
+                Ok(full) => return full,
+                Err(e) => {
+                    tracing::debug!(search_id, error = %e, "Retrying slskd response fetch");
+                    tokio::time::sleep(RESPONSE_SETTLE_INTERVAL).await;
+                }
+            }
+        }
+        return ended;
+    }
+
+    let mut best = get_search_state(client, base, api_key, &search_id, true)
+        .await
+        .ok();
+    let mut best_count = best.as_ref().map_or(0, |s| s.responses.len());
+    let mut expected = ended
+        .response_count
+        .max(best.as_ref().map_or(0, |s| s.response_count));
+    let mut has_results =
+        found_something(&ended) || best.as_ref().is_some_and(found_something);
+
+    let started = Instant::now();
+    while best_count < expected
+        || (best_count == 0 && (has_results || started.elapsed() < EMPTY_CONFIRMATION_BUDGET))
+    {
+        if started.elapsed() >= RESPONSE_SETTLE_BUDGET {
+            break;
+        }
+        tokio::time::sleep(RESPONSE_SETTLE_INTERVAL).await;
+
+        let Ok(refetched) = get_search_state(client, base, api_key, &search_id, true).await else {
+            continue;
+        };
+        let count = refetched.responses.len();
+        expected = expected.max(refetched.response_count);
+        has_results |= found_something(&refetched);
+
+        if count > best_count {
+            best = Some(refetched);
+            best_count = count;
+            continue;
+        }
+
+        if best_count > 0 {
+            break;
+        }
+    }
+
+    best.unwrap_or(ended)
+}
+
+async fn cancel_and_delete_search(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    search_id: &str,
+) {
+    let _ = client
+        .put(format!("{base}/api/v0/searches/{search_id}"))
+        .header("X-API-Key", api_key)
+        .send()
+        .await;
+    delete_search(client, base, api_key, search_id).await;
+}
+
+async fn delete_search(client: &reqwest::Client, base: &str, api_key: &str, search_id: &str) {
+    let _ = client
+        .delete(format!("{base}/api/v0/searches/{search_id}"))
+        .header("X-API-Key", api_key)
+        .send()
+        .await;
+}
+
+async fn cancel_and_remove_transfer(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: &str,
+    username: &str,
+    transfer_id: Option<&str>,
+) {
+    let Some(id) = transfer_id else {
+        return;
+    };
+    let _ = client
+        .delete(format!(
+            "{base}/api/v0/transfers/downloads/{username}/{id}?remove=true"
+        ))
+        .header("X-API-Key", api_key)
+        .send()
+        .await;
+}
+
 #[async_trait]
 impl Provider for Slskd {
     async fn search(&self, track: &Track) -> SoundomeResult<Reference> {
@@ -361,39 +616,50 @@ impl Provider for Slskd {
             search_timeout: timeout_secs * 1000,
         };
 
-        let created: SearchStateResponse = client
-            .post(format!("{base}/api/v0/searches"))
-            .header("X-API-Key", &api_key)
-            .json(&req)
-            .send()
+        let slot_permit = search_semaphore()
+            .clone()
+            .acquire_owned()
             .await
-            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
-            .error_for_status()
-            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
-            .json()
-            .await
-            .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
+            .map_err(|e| Error::Http("slskd".to_string(), format!("search semaphore closed: {e}")))?;
 
-        let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        let mut final_state = created;
-        while !final_state.is_complete && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            let resp = client
-                .get(format!(
-                    "{base}/api/v0/searches/{}?includeResponses=true",
-                    final_state.id
-                ))
-                .header("X-API-Key", &api_key)
-                .send()
-                .await
-                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?
-                .error_for_status()
-                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
-            final_state = resp
-                .json()
-                .await
-                .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
-        }
+        let created = start_search_with_retry(&client, &base, &api_key, &req).await?;
+        let search_id = created.id.clone();
+        let ceiling = Duration::from_secs(timeout_secs) + SEARCH_CEILING_GRACE;
+
+        let Some(ended) = wait_for_search_end(
+            &client,
+            &base,
+            &api_key,
+            &search_id,
+            ceiling,
+            Some(slot_permit),
+        )
+        .await?
+        else {
+            tracing::debug!(
+                search_id,
+                query = %query,
+                ceiling_secs = ceiling.as_secs(),
+                "slskd search did not complete within ceiling, cancelling"
+            );
+            cancel_and_delete_search(&client, &base, &api_key, &search_id).await;
+            return Err(Error::NoMatch("slskd".to_string(), query));
+        };
+
+        let final_state = fetch_settled_responses(&client, &base, &api_key, ended).await;
+        let peer_count = final_state.responses.len();
+        let total_files: usize = final_state.responses.iter().map(|p| p.files.len()).sum();
+
+        tracing::debug!(
+            search_id,
+            query = %query,
+            is_complete = final_state.is_complete,
+            ended_at = ?final_state.ended_at,
+            response_count = final_state.response_count,
+            peer_count,
+            total_files,
+            "slskd search finished"
+        );
 
         let best = final_state
             .responses
@@ -406,6 +672,7 @@ impl Provider for Slskd {
                         file,
                         cfg.prefer_lossless,
                         cfg.min_bitrate_kbps,
+                        cfg.max_queue_length,
                     )
                     .map(|score| Candidate {
                         username: &peer.username,
@@ -418,13 +685,21 @@ impl Provider for Slskd {
             .max_by_key(|c| c.score);
 
         // Best-effort cleanup of the search state on slskd
-        let _ = client
-            .delete(format!("{base}/api/v0/searches/{}", final_state.id))
-            .header("X-API-Key", &api_key)
-            .send()
-            .await;
+        delete_search(&client, &base, &api_key, &search_id).await;
 
-        let chosen = best.ok_or_else(|| Error::NoMatch("slskd".to_string(), query))?;
+        let chosen = best.ok_or_else(|| {
+            tracing::debug!(
+                search_id,
+                query = %query,
+                peer_count,
+                total_files,
+                min_bitrate_kbps = ?cfg.min_bitrate_kbps,
+                max_queue_length = ?cfg.max_queue_length,
+                track_duration = ?track.duration,
+                "slskd returned no acceptable candidate"
+            );
+            Error::NoMatch("slskd".to_string(), query)
+        })?;
         let url = encode_slskd_url(chosen.username, chosen.size, chosen.filename);
 
         Ok(Reference {
@@ -467,11 +742,39 @@ impl Provider for Slskd {
             .error_for_status()
             .map_err(|e| Error::Http("slskd".to_string(), e.to_string()))?;
 
-        let deadline = Instant::now() + Duration::from_secs(cfg.download_timeout_secs.max(10));
+        let started_at = Instant::now();
+        let queue_timeout = Duration::from_secs(cfg.queue_timeout_secs.max(5));
+        let deadline = started_at + Duration::from_secs(cfg.download_timeout_secs.max(10));
+        let mut transfer_started = false;
+        let mut last_transfer_id: Option<String> = None;
+
         loop {
             if Instant::now() >= deadline {
+                cancel_and_remove_transfer(
+                    &client,
+                    &base,
+                    &api_key,
+                    username,
+                    last_transfer_id.as_deref(),
+                )
+                .await;
                 return Err(Error::TrackDownloadFailed(format!(
                     "slskd transfer timed out for {remote_filename}"
+                )));
+            }
+
+            if !transfer_started && started_at.elapsed() >= queue_timeout {
+                cancel_and_remove_transfer(
+                    &client,
+                    &base,
+                    &api_key,
+                    username,
+                    last_transfer_id.as_deref(),
+                )
+                .await;
+                return Err(Error::TrackDownloadFailed(format!(
+                    "slskd transfer remained queued after {}s for {remote_filename}",
+                    queue_timeout.as_secs()
                 )));
             }
 
@@ -496,9 +799,15 @@ impl Provider for Slskd {
                 .find(|f| f.filename == remote_filename);
 
             if let Some(tf) = file_state {
+                if let Some(id) = &tf.id {
+                    last_transfer_id = Some(id.clone());
+                }
                 let lower = tf.state.to_lowercase();
                 if lower.contains("succeeded") {
                     break;
+                }
+                if lower.contains("inprogress") || tf.bytes_transferred > 0 {
+                    transfer_started = true;
                 }
                 if lower.contains("errored")
                     || lower.contains("cancelled")

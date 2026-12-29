@@ -269,11 +269,11 @@ const MAX_RATE_LIMIT_RETRIES: usize = 4;
 /// Fallback delay when Spotify omits `Retry-After` on a transient 429.
 const DEFAULT_RETRY_AFTER_SECS: u64 = 2;
 /// Maximum single `Retry-After` delay we will wait inline during a request;
-/// Spotify's rolling rate-limit windows commonly ask for 30-60s. Longer delays
-/// open the fail-fast circuit-breaker instead of stalling workers.
-const MAX_INLINE_RETRY_AFTER_SECS: u64 = 120;
+/// longer delays (such as Spotify's 30-60s rolling rate-limit windows) open
+/// the fail-fast circuit-breaker immediately instead of stalling workers.
+const MAX_INLINE_RETRY_AFTER_SECS: u64 = 10;
 /// Maximum cumulative time a single `api_get` call will spend waiting out 429s.
-const MAX_TOTAL_RETRY_WAIT_SECS: u64 = 180;
+const MAX_TOTAL_RETRY_WAIT_SECS: u64 = 20;
 /// Fallback cooldown when Spotify omits `Retry-After` on `QUOTA_EXCEEDED`.
 const DEFAULT_QUOTA_COOLDOWN_SECS: u64 = 60;
 /// Upper bound on circuit-breaker cooldowns (1 hour).

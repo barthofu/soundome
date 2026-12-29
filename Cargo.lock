@@ -5448,6 +5448,7 @@ dependencies = [
  "metaflac",
  "mp4ameta",
  "musicbrainz_rs",
+ "reqwest 0.12.28",
  "rusty-chromaprint",
  "serde",
  "shared",

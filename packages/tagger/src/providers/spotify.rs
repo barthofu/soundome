@@ -45,14 +45,31 @@ impl Spotify {
         webapi::artist_icon(artist_name).await
     }
 
-    /// Backfill `icon` on a track's artists that currently have none. One search
-    /// per artist without an icon; best-effort, never fails the enrichment.
+    /// Backfill `icon` on a track's artists that currently have none. Prefers
+    /// `webapi::get_artist(id)` (which routes through `spclient` when registered,
+    /// avoiding `/v1/search` rate limits) and falls back to name search only
+    /// when no Spotify artist ID is present. Best-effort, never fails enrichment.
     async fn enrich_artist_icons(&self, track: &mut Track) {
         for artist in &mut track.artists {
             if artist.icon.is_some() {
                 continue;
             }
-            if let Some(url) = self.fetch_artist_icon(&artist.name).await {
+            let spotify_id = artist
+                .references
+                .iter()
+                .find(|r| r.platform == shared::models::Platform::Spotify)
+                .and_then(|r| r.external_id.as_deref());
+
+            let icon = if let Some(id) = spotify_id {
+                webapi::get_artist(id)
+                    .await
+                    .ok()
+                    .and_then(|full| full.icon)
+            } else {
+                self.fetch_artist_icon(&artist.name).await
+            };
+
+            if let Some(url) = icon {
                 artist.icon = Some(url);
             }
         }
