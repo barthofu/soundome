@@ -994,10 +994,27 @@ export async function disconnectSoundcloud(): Promise<SoundcloudStatusDto> {
 export interface SpotifyAudioStatusDto {
   connected: boolean;
   username: string | null;
+  direct_audio_enabled: boolean;
+  dynamic_enabled: boolean;
+  config_override: boolean | null;
+  auto_disabled: boolean;
 }
 
 export async function getSpotifyAudioStatus(): Promise<SpotifyAudioStatusDto> {
   const res = await fetch(`${BASE}/providers/spotify-audio`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(body.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function setSpotifyAudioEnabled(enabled: boolean): Promise<SpotifyAudioStatusDto> {
+  const res = await fetch(`${BASE}/providers/spotify-audio`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(body.message ?? res.statusText);

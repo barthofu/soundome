@@ -7,6 +7,7 @@
   import Tasks from './pages/Tasks.svelte';
   import Library from './pages/Library.svelte';
   import Tools from './pages/Tools.svelte';
+  import Settings from './pages/Settings.svelte';
   import Ingest from './pages/Ingest.svelte';
   import Likes from './pages/Likes.svelte';
   import Search from './pages/Search.svelte';
@@ -29,7 +30,7 @@
     type PlayerTrack,
     type PlayerHandle,
   } from './lib/player';
-  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'ingest' | 'likes' | 'search' | 'data-quality';
+  type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'settings' | 'ingest' | 'likes' | 'search' | 'data-quality';
   type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state('library');
@@ -155,7 +156,8 @@
     { id: 'likes', label: 'Liked', icon: 'heart' },
     { id: 'data-quality', label: 'Data Quality', icon: 'checkbox-on' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
-    { id: 'tools', label: 'Tools', icon: 'gear' },
+    { id: 'tools', label: 'Tools', icon: 'sliders' },
+    { id: 'settings', label: 'Settings', icon: 'gear' },
   ];
   const mobileTabs: { id: Page; label: string; icon: string }[] = [
     { id: 'download', label: 'Home', icon: 'home' },
@@ -295,6 +297,8 @@
       <Library onNavigateLiked={() => navigate('likes')} />
     {:else if page === 'tools'}
       <Tools />
+    {:else if page === 'settings'}
+      <Settings />
     {:else if page === 'validations'}
       <Validations onDownloaded={refreshCounts} />
     {:else if page === 'ingest'}
@@ -368,7 +372,10 @@
       {#if activeTasksCount > 0}<span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('tools'); moreOpen = false; }}>
-      <i class="pxi pxi-gear" aria-hidden="true"></i>Tools
+      <i class="pxi pxi-sliders" aria-hidden="true"></i>Tools
+    </button>
+    <button class="more-item" onclick={() => { navigate('settings'); moreOpen = false; }}>
+      <i class="pxi pxi-gear" aria-hidden="true"></i>Settings
     </button>
     <button
       class="more-item"
