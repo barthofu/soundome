@@ -396,6 +396,216 @@ html {
   --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
+/* Aura: deep obsidian-violet ground, neon purple accent, mint green live signal. */
+:root[data-theme='aura'] {
+  color-scheme: dark;
+  --bg: #15141b;
+  --panel: #110f18;
+  --surface: #1c1b22;
+  --surface-2: #29263c;
+  --border-soft: rgba(237, 236, 238, 0.07);
+  --border: rgba(237, 236, 238, 0.11);
+  --border-strong: rgba(237, 236, 238, 0.16);
+  --border-heavy: rgba(237, 236, 238, 0.24);
+  --text-bright: #ffffff;
+  --text: #edecee;
+  --muted: #bdbdbd;
+  --muted-2: #8a8699;
+  --text-disabled: #525156;
+
+  --accent: #a277ff;
+  --accent-2: #b894ff;
+  --accent-strong: #a277ff;
+  --on-accent: #15141b;
+  --live: #61ffca;
+  --live-2: #82e2ff;
+  --on-live: #15141b;
+  --brand-warm: #ffca85;
+
+  --success: #61ffca;
+  --on-success: #15141b;
+  --warning: #ffca85;
+  --on-warning: #15141b;
+  --error: #ff6767;
+  --on-error: #15141b;
+
+  --overlay: rgba(11, 10, 15, 0.76);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --float: #1c1b22;
+  --float-border: rgba(162, 119, 255, 0.2);
+  --float-shadow: inset 0 1px 0 rgba(237, 236, 238, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
+  --rim: inset 0 1px 0 rgba(237, 236, 238, 0.06);
+}
+
+/* Catppuccin Mocha: soothing pastel dark palette with mauve accent and sky live signal. */
+:root[data-theme='catppuccin'] {
+  color-scheme: dark;
+  --bg: #1e1e2e;
+  --panel: #181825;
+  --surface: #313244;
+  --surface-2: #45475a;
+  --border-soft: rgba(205, 214, 244, 0.08);
+  --border: rgba(205, 214, 244, 0.12);
+  --border-strong: rgba(205, 214, 244, 0.18);
+  --border-heavy: rgba(205, 214, 244, 0.26);
+  --text-bright: #f5e0dc;
+  --text: #cdd6f4;
+  --muted: #bac2de;
+  --muted-2: #a6adc8;
+  --text-disabled: #6c7086;
+
+  --accent: #cba6f7;
+  --accent-2: #b4befe;
+  --accent-strong: #cba6f7;
+  --on-accent: #1e1e2e;
+  --live: #89dceb;
+  --live-2: #89b4fa;
+  --on-live: #1e1e2e;
+  --brand-warm: #fab387;
+
+  --success: #a6e3a1;
+  --on-success: #1e1e2e;
+  --warning: #f9e2af;
+  --on-warning: #1e1e2e;
+  --error: #f38ba8;
+  --on-error: #1e1e2e;
+
+  --overlay: rgba(17, 17, 27, 0.74);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px -18px rgba(0, 0, 0, 0.75);
+  --float: #24273a;
+  --float-border: rgba(205, 214, 244, 0.16);
+  --float-shadow: inset 0 1px 0 rgba(205, 214, 244, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.7);
+  --rim: inset 0 1px 0 rgba(205, 214, 244, 0.06);
+}
+
+/* GitHub: dark default Primer surfaces with #2f81f7 blue accent. */
+:root[data-theme='github'] {
+  color-scheme: dark;
+  --bg: #0d1117;
+  --panel: #010409;
+  --surface: #161b22;
+  --surface-2: #21262d;
+  --border-soft: rgba(240, 246, 252, 0.07);
+  --border: rgba(240, 246, 252, 0.1);
+  --border-strong: rgba(240, 246, 252, 0.16);
+  --border-heavy: rgba(240, 246, 252, 0.24);
+  --text-bright: #ffffff;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --muted-2: #7d8590;
+  --text-disabled: #484f58;
+
+  --accent: #2f81f7;
+  --accent-2: #58a6ff;
+  --accent-strong: #2f81f7;
+  --on-accent: #ffffff;
+  --live: #58a6ff;
+  --live-2: #a371f7;
+  --on-live: #0d1117;
+  --brand-warm: #f78166;
+
+  --success: #3fb950;
+  --on-success: #0d1117;
+  --warning: #d29922;
+  --on-warning: #0d1117;
+  --error: #f85149;
+  --on-error: #ffffff;
+
+  --overlay: rgba(1, 4, 9, 0.74);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --float: #161b22;
+  --float-border: rgba(240, 246, 252, 0.15);
+  --float-shadow: inset 0 1px 0 rgba(240, 246, 252, 0.05), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
+  --rim: inset 0 1px 0 rgba(240, 246, 252, 0.05);
+}
+
+/* Vercel: high-contrast pure black Geist surfaces with #0070f3 blue accent. */
+:root[data-theme='vercel'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --panel: #0a0a0a;
+  --surface: #111111;
+  --surface-2: #1f1f1f;
+  --border-soft: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-heavy: rgba(255, 255, 255, 0.28);
+  --text-bright: #ffffff;
+  --text: #ededed;
+  --muted: #a1a1a1;
+  --muted-2: #888888;
+  --text-disabled: #444444;
+
+  --accent: #0070f3;
+  --accent-2: #3291ff;
+  --accent-strong: #0070f3;
+  --on-accent: #ffffff;
+  --live: #50e3c2;
+  --live-2: #0070f3;
+  --on-live: #000000;
+  --brand-warm: #f5a623;
+
+  --success: #46a758;
+  --on-success: #000000;
+  --warning: #f5a623;
+  --on-warning: #000000;
+  --error: #ee0000;
+  --on-error: #ffffff;
+
+  --overlay: rgba(0, 0, 0, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.6), 0 12px 32px -18px rgba(0, 0, 0, 0.9);
+  --float: #111111;
+  --float-border: rgba(255, 255, 255, 0.16);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 60px -12px rgba(0, 0, 0, 0.85);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Mono: restrained monochrome dark UI with neutral grays. */
+:root[data-theme='mono'] {
+  color-scheme: dark;
+  --bg: #111111;
+  --panel: #0a0a0a;
+  --surface: #1a1a1a;
+  --surface-2: #262626;
+  --border-soft: rgba(255, 255, 255, 0.07);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.17);
+  --border-heavy: rgba(255, 255, 255, 0.26);
+  --text-bright: #ffffff;
+  --text: #e5e5e5;
+  --muted: #a3a3a3;
+  --muted-2: #737373;
+  --text-disabled: #525252;
+
+  --accent: #e5e5e5;
+  --accent-2: #ffffff;
+  --accent-strong: #ffffff;
+  --on-accent: #111111;
+  --live: #d4d4d4;
+  --live-2: #737373;
+  --on-live: #111111;
+  --brand-warm: #a3a3a3;
+
+  --success: #d4d4d4;
+  --on-success: #111111;
+  --warning: #a3a3a3;
+  --on-warning: #111111;
+  --error: #f5f5f5;
+  --on-error: #111111;
+
+  --overlay: rgba(0, 0, 0, 0.76);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 12px 32px -18px rgba(0, 0, 0, 0.85);
+  --float: #1a1a1a;
+  --float-border: rgba(255, 255, 255, 0.14);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 60px -12px rgba(0, 0, 0, 0.8);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
 @media (max-width: 860px), (hover: none) and (pointer: coarse) {
   :root {
     --space-page: 16px;

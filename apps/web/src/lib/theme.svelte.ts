@@ -3,7 +3,12 @@ export type Theme =
   | 'dark'
   | 'nord'
   | 'poimandres'
+  | 'aura'
+  | 'catppuccin'
+  | 'github'
   | 'github-legacy'
+  | 'vercel'
+  | 'mono'
   | 'discord'
   | 'spotify'
   | 'soundcloud-dark';
@@ -22,7 +27,12 @@ export const THEMES: readonly ThemeMeta[] = [
   { id: 'light', label: 'Light', scheme: 'light', swatches: ['#ffffff', '#f5f5f5', '#7438dc'] },
   { id: 'nord', label: 'Nord', scheme: 'dark', swatches: ['#2e3440', '#3b4252', '#88c0d0'] },
   { id: 'poimandres', label: 'Poimandres', scheme: 'dark', swatches: ['#1b1e28', '#252b37', '#5de4c7'] },
+  { id: 'aura', label: 'Aura', scheme: 'dark', swatches: ['#15141b', '#1c1b22', '#a277ff'] },
+  { id: 'catppuccin', label: 'Catppuccin', scheme: 'dark', swatches: ['#1e1e2e', '#313244', '#cba6f7'] },
+  { id: 'github', label: 'GitHub', scheme: 'dark', swatches: ['#0d1117', '#161b22', '#2f81f7'] },
   { id: 'github-legacy', label: 'GitHub (Legacy)', scheme: 'light', swatches: ['#ffffff', '#f6f8fa', '#0366d6'] },
+  { id: 'vercel', label: 'Vercel', scheme: 'dark', swatches: ['#000000', '#111111', '#0070f3'] },
+  { id: 'mono', label: 'Mono', scheme: 'dark', swatches: ['#111111', '#1a1a1a', '#e5e5e5'] },
   { id: 'discord', label: 'Discord', scheme: 'dark', swatches: ['#313338', '#2b2d31', '#5865f2'] },
   { id: 'spotify', label: 'Spotify', scheme: 'dark', swatches: ['#121212', '#282828', '#1db954'] },
   { id: 'soundcloud-dark', label: 'SoundCloud Dark', scheme: 'dark', swatches: ['#111111', '#1f1f1f', '#ff5500'] },
