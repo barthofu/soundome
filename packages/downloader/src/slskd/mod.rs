@@ -562,28 +562,73 @@ fn parse_slskd_url(url: &str) -> SoundomeResult<(&str, u64, &str)> {
 
 /// Resolve the completed file on the local filesystem using `remote_path_prefix`
 /// -> `local_path_prefix` mapping and/or `download_dir`.
+///
+/// Note that `slskd` reports `remote_filename` as the remote Soulseek peer's
+/// shared path (e.g. `music\toneden\track.wav`), not `slskd`'s own container
+/// path. `slskd` writes completed files under its download directory as
+/// `{download_dir}/{parent_folder}/{file}` or `{download_dir}/{file}`.
+/// When `download_dir` is omitted and only `remote_path_prefix` +
+/// `local_path_prefix` are configured (common in container setups), we also
+/// probe `local_path_prefix` (and any `download_dir` remapped through
+/// `remote_path_prefix` -> `local_path_prefix`) as a base download directory.
 fn resolve_downloaded_file(
     remote_filename: &str,
     cfg: &config::models::SlskdConfig,
 ) -> Option<PathBuf> {
     let normalized = remote_filename.replace('\\', "/");
 
-    if let (Some(remote_prefix), Some(local_prefix)) = (
-        cfg.remote_path_prefix.as_deref(),
-        cfg.local_path_prefix.as_deref(),
+    let mapped_prefix = match (
+        cfg.remote_path_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        cfg.local_path_prefix
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
     ) {
-        let rp = remote_prefix.trim_end_matches('/');
-        if let Some(rel) = normalized.strip_prefix(rp) {
-            let candidate = Path::new(local_prefix).join(rel.trim_start_matches('/'));
+        (Some(rp), Some(lp)) => Some((rp.replace('\\', "/").trim_end_matches('/').to_string(), lp)),
+        _ => None,
+    };
+
+    if let Some((ref rp, lp)) = mapped_prefix {
+        if let Some(rel) = normalized.strip_prefix(rp.as_str()) {
+            let candidate = Path::new(lp).join(rel.trim_start_matches('/'));
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
 
-    if let Some(download_dir) = cfg.download_dir.as_deref() {
-        let dir = Path::new(download_dir);
-        let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    let mut base_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(download_dir) = cfg
+        .download_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Some((ref rp, lp)) = mapped_prefix {
+            let norm_dd = download_dir.replace('\\', "/");
+            if let Some(rel) = norm_dd.strip_prefix(rp.as_str()) {
+                base_dirs.push(Path::new(lp).join(rel.trim_start_matches('/')));
+            }
+        }
+        base_dirs.push(PathBuf::from(download_dir));
+    }
+    if let Some(lp) = cfg
+        .local_path_prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let lp_buf = PathBuf::from(lp);
+        if !base_dirs.contains(&lp_buf) {
+            base_dirs.push(lp_buf);
+        }
+    }
+
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+    for dir in base_dirs {
         // slskd typically stores files under `{download_dir}/{parent_folder}/{file}` or `{download_dir}/{file}`
         if parts.len() >= 2 {
             let two = dir
@@ -597,6 +642,12 @@ fn resolve_downloaded_file(
             let one = dir.join(last);
             if one.is_file() {
                 return Some(one);
+            }
+        }
+        if parts.len() > 2 && !parts[0].ends_with(':') {
+            let full = parts.iter().fold(dir.clone(), |acc, p| acc.join(p));
+            if full.is_file() {
+                return Some(full);
             }
         }
     }
@@ -1090,5 +1141,52 @@ mod tests {
     fn rejects_invalid_slskd_url() {
         assert!(!Slskd::is_valid_url("https://example.com/a.flac"));
         assert!(!Slskd::is_valid_url("slskd://alice/notanumber/a.flac"));
+    }
+
+    #[test]
+    fn resolves_downloaded_file_via_local_path_prefix_fallback() {
+        let root = std::env::temp_dir().join(format!(
+            "soundome_slskd_test_{}",
+            std::process::id()
+        ));
+        let target_dir = root.join("toneden");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let file_path = target_dir.join("3228 - Track.wav");
+        std::fs::write(&file_path, b"wav").unwrap();
+
+        let cfg = config::models::SlskdConfig {
+            remote_path_prefix: Some("/music/downloads".to_string()),
+            local_path_prefix: Some(root.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+
+        let resolved = resolve_downloaded_file(r"music\toneden\3228 - Track.wav", &cfg);
+        assert_eq!(resolved.as_deref(), Some(file_path.as_path()));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolves_downloaded_file_via_remapped_download_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "soundome_slskd_test_remap_{}",
+            std::process::id()
+        ));
+        let target_dir = root.join("sub").join("toneden");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let file_path = target_dir.join("track.flac");
+        std::fs::write(&file_path, b"flac").unwrap();
+
+        let cfg = config::models::SlskdConfig {
+            download_dir: Some("/music/downloads/sub".to_string()),
+            remote_path_prefix: Some("/music/downloads".to_string()),
+            local_path_prefix: Some(root.to_string_lossy().to_string()),
+            ..Default::default()
+        };
+
+        let resolved = resolve_downloaded_file(r"music\toneden\track.flac", &cfg);
+        assert_eq!(resolved.as_deref(), Some(file_path.as_path()));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
