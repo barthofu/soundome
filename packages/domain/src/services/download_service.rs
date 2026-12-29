@@ -2651,9 +2651,10 @@ impl DownloadService {
         let track = self.track_service.get_by_id(conn, id)?;
         let results = downloader::search_youtube_candidates(&track).await?;
 
-        let candidates = results
+        let mut candidates: Vec<tagger::enricher::MatchCandidate> = results
             .into_iter()
             .map(|t| {
+                let score = track.compare(&t);
                 let provider = t
                     .get_provider()
                     .and_then(|r| r.external_url.clone())
@@ -2668,11 +2669,17 @@ impl DownloadService {
                     .to_string();
                 tagger::enricher::MatchCandidate {
                     track: t,
-                    score: 1.0,
+                    score,
                     provider,
                 }
             })
             .collect();
+
+        candidates.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         Ok(candidates)
     }
@@ -2859,15 +2866,20 @@ impl DownloadService {
             Err(Error::SoundCloudDrmProtected(_)) => {
                 tracing::warn!("SoundCloud track is DRM protected");
 
-                // Before falling back to manual validation, check whether a Spotify metadata
-                // reference is already attached (e.g. from enrichment) and, if so, retry
-                // automatically via the existing Spotify → YouTube/YouTube Music matching
-                // flow instead of immediately requiring manual YouTube selection.
-                match self.try_download_via_spotify_match(&mut track).await {
+                // Before falling back to manual validation:
+                // 1. If a Spotify metadata reference is already attached (e.g. from enrichment),
+                //    retry via the Spotify → YouTube/YouTube Music matching flow.
+                // 2. Otherwise (or if that fails), try direct SoundCloud → YouTube Music / YouTube
+                //    matching using the track's metadata (semi-automatic fallback).
+                let fallback_path = match self.try_download_via_spotify_match(&mut track).await {
+                    Some(path) => Some(path),
+                    None => self.try_download_via_youtube_match(&mut track).await,
+                };
+                match fallback_path {
                     Some(path) => Some(path),
                     None => {
                         tracing::warn!(
-                            "No usable Spotify match — marking for manual YouTube selection"
+                            "No usable Spotify or YouTube match — marking for manual YouTube selection"
                         );
                         // DRM means there is no downloadable audio at all, which the
                         // metadata-match tabs cannot resolve (Select there only re-tags an
@@ -3333,11 +3345,70 @@ impl DownloadService {
         {
             Ok(path) => {
                 track.file_path = Some(path.clone());
+                track
+                    .references
+                    .retain(|r| r.ref_type != ReferenceType::Provider);
                 track.references.push(provider_ref);
                 Some(path)
             }
             Err(e) => {
                 tracing::warn!("Spotify-match fallback download failed: {}", e);
+                None
+            }
+        }
+    }
+
+    /// When a SoundCloud download fails as DRM-protected and no Spotify metadata fallback
+    /// succeeded, search YouTube Music then YouTube directly using the track's metadata
+    /// (same similarity-thresholded matching used for Spotify → YouTube).
+    ///
+    /// Returns `Some(path)` when a confident match was found and downloaded to staging.
+    /// Returns `None` when no candidate met the threshold or the download failed, so the
+    /// caller can fall back to manual YouTube selection in the validation UI.
+    async fn try_download_via_youtube_match(&self, track: &mut Track) -> Option<PathBuf> {
+        tracing::info!(
+            "DRM-protected SoundCloud track '{}' — trying direct YouTube Music / YouTube match",
+            track.display()
+        );
+
+        let provider_ref = match downloader::search_youtube_fallback(track).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(
+                    "Direct YouTube fallback search found no confident match for '{}': {}",
+                    track.display(),
+                    e
+                );
+                return None;
+            }
+        };
+
+        tracing::info!(
+            "Direct YouTube fallback resolved a download URL from {:?}: {:?}",
+            provider_ref.platform,
+            provider_ref.external_url
+        );
+
+        let source_ref = track.get_source()?;
+        let staging_dir = PathBuf::from(&Config::get().general.temp_download_dir);
+        match downloader::download(
+            &source_ref,
+            &provider_ref,
+            &staging_name(&track.title),
+            staging_dir,
+        )
+        .await
+        {
+            Ok(path) => {
+                track.file_path = Some(path.clone());
+                track
+                    .references
+                    .retain(|r| r.ref_type != ReferenceType::Provider);
+                track.references.push(provider_ref);
+                Some(path)
+            }
+            Err(e) => {
+                tracing::warn!("Direct YouTube fallback download failed: {}", e);
                 None
             }
         }
