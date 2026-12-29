@@ -366,6 +366,8 @@ pub async fn search_with_ytdlp(
             "--dump-json".to_string(),
             "--skip-download".to_string(),
             "--flat-playlist".to_string(),
+            "--socket-timeout".to_string(),
+            "15".to_string(),
         ];
         append_proxy_arg(&mut args);
         args
@@ -469,8 +471,11 @@ fn is_transient_error(stderr: &str) -> bool {
         || lower.contains("sign in to confirm")
 }
 
+const YTDLP_PROCESS_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Spawn `yt-dlp` with the given args and return its captured stdout.
-/// Maps a non-zero exit code to `Error::ExitCode` carrying the captured stderr.
+/// Maps a non-zero exit code to `Error::ExitCode` carrying the captured stderr,
+/// and kills the child process if it exceeds `YTDLP_PROCESS_TIMEOUT`.
 async fn run_ytdlp(args: &[String]) -> SoundomeResult<Vec<u8>> {
     let mut child = Command::new(shared::ytdlp_binary::path())
         .stdout(Stdio::piped())
@@ -478,20 +483,44 @@ async fn run_ytdlp(args: &[String]) -> SoundomeResult<Vec<u8>> {
         .args(args)
         .spawn()?;
 
-    // Read stdout asynchronously to prevent buffer overflow
-    let mut stdout = Vec::new();
-    if let Some(mut child_stdout) = child.stdout.take() {
-        tokio::io::copy(&mut child_stdout, &mut stdout).await?;
-    }
+    let mut child_stdout = child.stdout.take();
+    let mut child_stderr = child.stderr.take();
 
-    // TODO: Implement timeout handling
-    let exit_code = child.wait().await?;
+    let wait_future = async {
+        let read_stdout = async {
+            let mut buf = Vec::new();
+            if let Some(ref mut out) = child_stdout {
+                out.read_to_end(&mut buf).await?;
+            }
+            Ok::<_, std::io::Error>(buf)
+        };
+        let read_stderr = async {
+            let mut buf = Vec::new();
+            if let Some(ref mut err) = child_stderr {
+                err.read_to_end(&mut buf).await?;
+            }
+            Ok::<_, std::io::Error>(buf)
+        };
+
+        let (stdout, stderr, exit_code) =
+            tokio::try_join!(read_stdout, read_stderr, child.wait())?;
+        Ok::<_, std::io::Error>((stdout, stderr, exit_code))
+    };
+
+    let (stdout, stderr, exit_code) = match tokio::time::timeout(YTDLP_PROCESS_TIMEOUT, wait_future).await {
+        Ok(res) => res?,
+        Err(_) => {
+            tracing::warn!(
+                "yt-dlp timed out after {:?}, killing child process (args: {:?})",
+                YTDLP_PROCESS_TIMEOUT,
+                args
+            );
+            let _ = child.kill().await;
+            return Err(Error::ProcessTimeout);
+        }
+    };
 
     if !exit_code.success() {
-        let mut stderr = Vec::new();
-        if let Some(mut reader) = child.stderr {
-            reader.read_to_end(&mut stderr).await?;
-        }
         return Err(Error::ExitCode {
             code: exit_code.code().unwrap_or(1),
             stderr: String::from_utf8_lossy(&stderr).into_owned(),
