@@ -2,6 +2,7 @@ use shared::{models::Track, utils::enums::Match};
 
 pub mod enricher;
 pub mod file;
+pub mod lrclib;
 pub mod ogg;
 pub mod providers;
 
