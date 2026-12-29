@@ -156,7 +156,7 @@
     { id: 'likes', label: 'Liked', icon: 'heart' },
     { id: 'data-quality', label: 'Data Quality', icon: 'checkbox-on' },
     { id: 'tasks', label: 'Activity', icon: 'bell' },
-    { id: 'tools', label: 'Tools', icon: 'sliders' },
+    { id: 'tools', label: 'Tools', icon: 'sliders-vertical' },
     { id: 'settings', label: 'Settings', icon: 'gear' },
   ];
   const mobileTabs: { id: Page; label: string; icon: string }[] = [
@@ -372,7 +372,7 @@
       {#if activeTasksCount > 0}<span class="badge badge-live" aria-label="{activeTasksCount} running">{activeTasksCount}</span>{/if}
     </button>
     <button class="more-item" onclick={() => { navigate('tools'); moreOpen = false; }}>
-      <i class="pxi pxi-sliders" aria-hidden="true"></i>Tools
+      <i class="pxi pxi-sliders-vertical" aria-hidden="true"></i>Tools
     </button>
     <button class="more-item" onclick={() => { navigate('settings'); moreOpen = false; }}>
       <i class="pxi pxi-gear" aria-hidden="true"></i>Settings
