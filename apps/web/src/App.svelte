@@ -34,7 +34,7 @@
     type PlayerHandle,
   } from './lib/player';
   type Page = 'download' | 'validations' | 'tasks' | 'library' | 'tools' | 'settings' | 'ingest' | 'likes' | 'search' | 'data-quality';
-  type LibraryTab = 'artists' | 'albums' | 'tracks' | 'playlists';
+  type LibraryTab = 'all' | 'artists' | 'albums' | 'tracks' | 'playlists';
 
   let page: Page = $state('library');
   let activeTasksCount = $state(0);
@@ -186,6 +186,7 @@
     },
   ]);
   const libraryTabs: { id: LibraryTab; label: string; icon: string; count: () => number }[] = [
+    { id: 'all', label: 'All', icon: 'grid-2x2-2', count: () => lib.counts.tracks_finalized },
     { id: 'artists', label: 'Artists', icon: 'mic', count: () => lib.counts.artists },
     { id: 'albums', label: 'Albums', icon: 'album', count: () => lib.counts.albums },
     { id: 'tracks', label: 'Tracks', icon: 'music', count: () => lib.counts.tracks_finalized },

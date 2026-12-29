@@ -1,6 +1,7 @@
 <script lang="ts">
   import { setContext, getContext } from 'svelte';
   import { lib, LIBRARY_PLAYER, createLibraryPlayer, type LibraryPlayer, type Tab } from '../lib/library/store.svelte';
+  import AllTab from '../lib/library/AllTab.svelte';
   import ArtistTab from '../lib/library/ArtistTab.svelte';
   import AlbumTab from '../lib/library/AlbumTab.svelte';
   import TracksTab from '../lib/library/TracksTab.svelte';
@@ -82,6 +83,7 @@
 
   function headerSub(): string {
     const synced = lib.lastRefreshed ? ` · synced ${formatSynced(lib.lastRefreshed)}` : '';
+    if (lib.tab === 'all') return `${lib.counts.tracks_finalized} tracks · ${lib.counts.albums} albums · ${lib.counts.artists} artists · ${lib.counts.playlists} playlists${synced}`;
     if (lib.tab === 'tracks') return `${lib.counts.tracks_finalized} tracks · ${lib.needsReviewCount} need validation${synced}`;
     if (lib.tab === 'artists') return `${lib.counts.artists} artists${synced}`;
     if (lib.tab === 'albums') return `${lib.counts.albums} albums${synced}`;
@@ -94,7 +96,7 @@
   <div class="lib-top" bind:clientHeight={libraryHeaderHeight}>
   <header class="page-header">
     <div class="header-titles">
-      <h1>{lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
+      <h1>{lib.tab === 'all' ? 'All' : lib.tab === 'artists' ? 'Artists' : lib.tab === 'albums' ? 'Albums' : lib.tab === 'tracks' ? 'Tracks' : 'Playlists'}</h1>
       <p class="header-sub">{headerSub()}</p>
       <p class="mobile-count">
         {lib.tab === 'tracks' ? lib.tracksTotal : lib.tab === 'artists' ? lib.artistsTotal : lib.tab === 'albums' ? lib.albumsTotal : lib.playlistsTotal}
@@ -173,7 +175,10 @@
     </nav>
   {/if}
 
-  {#if lib.tab === 'artists'}
+  {#if lib.tab === 'all'}
+    <div class="all-desktop-only"><AllTab /></div>
+    <div class="all-mobile-fallback"><AlbumTab /></div>
+  {:else if lib.tab === 'artists'}
     <ArtistTab />
   {:else if lib.tab === 'albums'}
     <AlbumTab />
@@ -297,7 +302,11 @@
   .crumb-current { color: var(--text-bright); font-weight: 500; }
   .muted { color: var(--muted); }
 
+  .all-mobile-fallback { display: none; }
+
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    .all-desktop-only { display: none; }
+    .all-mobile-fallback { display: block; }
     .library-page { min-width: 0; }
     .lib-top { margin-bottom: 12px; padding-top: 12px; padding-bottom: 0; }
     .page-header { align-items: center; gap: 8px; margin-bottom: 4px; }

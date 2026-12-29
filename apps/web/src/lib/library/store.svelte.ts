@@ -22,7 +22,7 @@ import { trackCoverSeed } from '../pixel-art';
 import { entityCache } from './entityCache.svelte';
 import { confirmAction, alertMessage } from '../confirmDialog.svelte';
 
-export type Tab = 'artists' | 'albums' | 'tracks' | 'playlists';
+export type Tab = 'all' | 'artists' | 'albums' | 'tracks' | 'playlists';
 export type ViewMode = 'list' | 'grid';
 export type SortDirection = 'asc' | 'desc';
 export type ArtistSortBy = 'name' | 'track_count' | 'album_count';
@@ -132,10 +132,16 @@ function mapTrackFilterToApi(f: TrackFilter): 'ok' | 'pending' | 'lossless' | 'l
 }
 
 function createLibraryStore() {
+  const defaultTab = (): Tab =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 860px)').matches
+      ? 'albums'
+      : 'all';
+
   const _initHash = (() => {
     const raw = location.hash.replace('#', '');
     const p = raw.split('/');
-    const t = (['artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]) ?? 'albums';
+    const matched = (['all', 'artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]);
+    const t = matched ?? defaultTab();
     const aid = t === 'artists' && p[1] ? (parseInt(p[1]) || null) : null;
     const bid =
       t === 'albums' && p[1] ? (parseInt(p[1]) || null) :
@@ -770,7 +776,16 @@ function createLibraryStore() {
   function ensureTabLoaded(target: Tab = tab) {
     void loadCounts();
     const now = Date.now();
-    if (target === 'tracks') {
+    if (target === 'all') {
+      if (!playlistsLoaded) void loadPlaylists({ reset: true });
+      else if (now - playlistsFetchedAt > STALE_MS) void loadPlaylists({ reset: true, background: true });
+      if (!artistsLoaded) void loadArtists({ reset: true });
+      else if (now - artistsFetchedAt > STALE_MS) void loadArtists({ reset: true, background: true });
+      if (!albumsLoaded) void loadAlbums({ reset: true });
+      else if (now - albumsFetchedAt > STALE_MS) void loadAlbums({ reset: true, background: true });
+      if (!tracksLoaded) void loadTracks({ reset: true });
+      else if (now - tracksFetchedAt > STALE_MS) void loadTracks({ reset: true, background: true });
+    } else if (target === 'tracks') {
       if (!tracksLoaded) void loadTracks({ reset: true });
       else if (now - tracksFetchedAt > STALE_MS) void loadTracks({ reset: true, background: true });
     } else if (target === 'albums') {
@@ -816,7 +831,14 @@ function createLibraryStore() {
     invalidateAll();
     try {
       const jobs: Promise<unknown>[] = [loadCounts(true)];
-      if (tab === 'tracks') jobs.push(loadTracks({ reset: true, background: true }));
+      if (tab === 'all') {
+        jobs.push(
+          loadPlaylists({ reset: true, background: true }),
+          loadArtists({ reset: true, background: true }),
+          loadAlbums({ reset: true, background: true }),
+          loadTracks({ reset: true, background: true }),
+        );
+      } else if (tab === 'tracks') jobs.push(loadTracks({ reset: true, background: true }));
       else if (tab === 'albums') jobs.push(loadAlbums({ reset: true, background: true }));
       else if (tab === 'artists') jobs.push(loadArtists({ reset: true, background: true }));
       else jobs.push(loadPlaylists({ reset: true, background: true }));
@@ -838,6 +860,7 @@ function createLibraryStore() {
 
   // ── URL navigation ─────────────────────────────────────────────────────────
   function buildHash(t: Tab, artistId?: number, albumId?: number, playlistId?: number): string {
+    if (t === 'all') return '#all';
     if (t === 'artists') {
       if (artistId && albumId) return `#artists/${artistId}/album/${albumId}`;
       if (artistId) return `#artists/${artistId}`;
@@ -863,13 +886,16 @@ function createLibraryStore() {
     editState = null;
     const raw = location.hash.replace('#', '');
     if (!raw) {
-      tab = 'albums'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
-      ensureTabLoaded('albums');
+      const def = defaultTab();
+      tab = def; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
+      ensureTabLoaded(def);
       return;
     }
     const p = raw.split('/');
-    const t = (['artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]) ?? 'albums';
-    if (t === 'tracks') {
+    const t = (['all', 'artists', 'albums', 'tracks', 'playlists'] as const).find(x => x === p[0]) ?? defaultTab();
+    if (t === 'all') {
+      tab = 'all'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
+    } else if (t === 'tracks') {
       tab = 'tracks'; drillArtistId = null; drillAlbumId = null; drillPlaylistId = null;
     } else if (t === 'playlists') {
       tab = 'playlists'; drillArtistId = null; drillAlbumId = null;
