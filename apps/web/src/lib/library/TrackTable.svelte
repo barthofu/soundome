@@ -6,6 +6,7 @@
   import { trackCoverSeed } from '../pixel-art';
   import { pop } from '../motion';
   import { phone } from '../viewport.svelte';
+  import { openContextMenu, type ContextMenuItem } from '../contextMenu.svelte';
 
   let { tracks, showAlbumCol = true, showDelete = false }: {
     tracks: LibraryTrackDto[];
@@ -29,6 +30,45 @@
     const extra = showAlbumCol && t.album?.title ? t.album.title : t.genre;
     return extra ? `${artist} · ${extra}` : artist;
   }
+
+  function trackMenuItems(t: LibraryTrackDto): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [];
+    if (player && t.file_path) {
+      const playing = player.isPlaying(t.id);
+      items.push({
+        label: playing ? 'Pause' : 'Play',
+        icon: playing ? 'pause' : 'play',
+        onSelect: () => player.play(t, tracks),
+      });
+    }
+    items.push(
+      {
+        label: t.rating === 'liked' ? 'Remove like' : 'Like track',
+        icon: 'thumbs-up',
+        pressed: t.rating === 'liked',
+        onSelect: () => lib.setRating(t, t.rating === 'liked' ? null : 'liked'),
+      },
+      {
+        label: t.rating === 'disliked' ? 'Remove dislike' : 'Dislike track',
+        icon: 'thumbs-down',
+        pressed: t.rating === 'disliked',
+        onSelect: () => lib.setRating(t, t.rating === 'disliked' ? null : 'disliked'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Edit track',
+        icon: 'pencil',
+        onSelect: () => lib.startEditTrack(t),
+      },
+      {
+        label: 'Delete track',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => lib.handleDeleteTrack(t.id),
+      },
+    );
+    return items;
+  }
 </script>
 
 <div class="track-list">
@@ -42,6 +82,7 @@
       class:playable={!!(player && t.file_path)}
       onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
       onmouseleave={() => (lib.hoveredItem = null)}
+      oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenuItems(t) })}
       onclick={() => { if (player && t.file_path) player.play(t, tracks); }}
     >
       <span class="trow-idx">{String(i + 1).padStart(2, '0')}</span>

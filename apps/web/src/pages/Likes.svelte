@@ -7,6 +7,7 @@
   import TrackTable from '../lib/library/TrackTable.svelte';
   import { runNavigation } from '../lib/navigation-motion';
   import { infiniteScroll } from '../lib/utils/infiniteScroll';
+  import { confirmAction, alertMessage } from '../lib/confirmDialog.svelte';
   import type { LibraryTrackDto } from '../lib/types';
 
   // ── Tabs & server-paginated rated tracks ──────────────────────────────────
@@ -110,9 +111,12 @@
     const count = lib.counts.disliked;
     if (count === 0) return;
     if (
-      !confirm(
-        `Delete all ${count} disliked track${count !== 1 ? 's' : ''} from the library? This removes the files from disk.`,
-      )
+      !await confirmAction({
+        title: 'Delete disliked tracks',
+        message: `Delete all ${count} disliked track${count !== 1 ? 's' : ''} from the library? This removes the files from disk.`,
+        confirmLabel: 'Delete all',
+        danger: true,
+      })
     )
       return;
     deleting = true;
@@ -126,7 +130,7 @@
       lib.invalidateAll();
       await Promise.all([lib.loadCounts(true), loadPage(true)]);
     } catch (e) {
-      alert(e instanceof Error ? e.message : String(e));
+      void alertMessage(e instanceof Error ? e.message : String(e));
     } finally {
       deleting = false;
     }

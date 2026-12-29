@@ -14,6 +14,9 @@
   import DataQuality from './pages/DataQuality.svelte';
   import HelpModal from './lib/HelpModal.svelte';
   import ThemeModal from './lib/ThemeModal.svelte';
+  import EditModal from './lib/library/EditModal.svelte';
+  import ContextMenu from './lib/ContextMenu.svelte';
+  import ConfirmDialog from './lib/ConfirmDialog.svelte';
   import PWAUpdatePrompt from './components/PWAUpdatePrompt.svelte';
   import InstallPrompt from './components/InstallPrompt.svelte';
   import AudioPlayer from './lib/AudioPlayer.svelte';
@@ -342,6 +345,9 @@
 
 <HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
 <ThemeModal open={themeOpen} onClose={() => (themeOpen = false)} />
+<EditModal />
+<ContextMenu />
+<ConfirmDialog />
 <PWAUpdatePrompt />
 
 {#if moreOpen}

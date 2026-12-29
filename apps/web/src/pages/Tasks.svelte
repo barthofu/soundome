@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { getTasks, retryTask, cancelTask } from '../lib/api';
   import type { TaskDto } from '../lib/types';
+  import { alertMessage } from '../lib/confirmDialog.svelte';
 
   interface Props {
     onNavigateValidations?: () => void;
@@ -42,7 +43,7 @@
       await retryTask(task.id);
       await refresh();
      } catch (e) {
-       alert(`Retry failed: ${e instanceof Error ? e.message : e}`);
+       void alertMessage(`Retry failed: ${e instanceof Error ? e.message : e}`);
      } finally {
       retrying = new Set([...retrying].filter((id) => id !== task.id));
     }
@@ -54,7 +55,7 @@
       await cancelTask(task.id);
       await refresh();
      } catch (e) {
-       alert(`Cancel failed: ${e instanceof Error ? e.message : e}`);
+       void alertMessage(`Cancel failed: ${e instanceof Error ? e.message : e}`);
        cancelling = new Set([...cancelling].filter((id) => id !== task.id));
     }
     // Keep in cancelling state until task status reflects cancellation (handled in refresh)

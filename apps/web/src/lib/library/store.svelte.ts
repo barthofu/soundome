@@ -20,6 +20,7 @@ import type {
 import { type GlobalPlayer, type PlayerTrack } from '../player';
 import { trackCoverSeed } from '../pixel-art';
 import { entityCache } from './entityCache.svelte';
+import { confirmAction, alertMessage } from '../confirmDialog.svelte';
 
 export type Tab = 'artists' | 'albums' | 'tracks' | 'playlists';
 export type ViewMode = 'list' | 'grid';
@@ -1019,7 +1020,7 @@ function createLibraryStore() {
       }
       editState = null;
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally { editSaving = false; }
   }
 
@@ -1034,7 +1035,7 @@ function createLibraryStore() {
       trackDraft.title = cleaned.title;
       trackDraft.artists = cleaned.artists;
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       aiCleaning = false;
     }
@@ -1066,7 +1067,7 @@ function createLibraryStore() {
         trackDraft.cover = url;
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       imageUploading = false;
     }
@@ -1091,7 +1092,7 @@ function createLibraryStore() {
         albumDraft.cover = url;
       }
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       thumbnailFetching = false;
     }
@@ -1105,7 +1106,7 @@ function createLibraryStore() {
       batchFetchResult = result;
       await loadArtists({ reset: true, background: true });
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       batchFetchingArtists = false;
     }
@@ -1119,7 +1120,7 @@ function createLibraryStore() {
       batchFetchResult = result;
       await loadAlbums({ reset: true, background: true });
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       batchFetchingAlbums = false;
     }
@@ -1143,12 +1144,12 @@ function createLibraryStore() {
     } catch (e) {
       entityCache.upsertTrack({ ...track, rating: prev });
       void loadCounts(true);
-      alert(e instanceof Error ? e.message : String(e));
+      void alertMessage(e instanceof Error ? e.message : String(e));
     }
   }
 
   async function handleDeleteTrack(id: number) {
-    if (!confirm('Delete this track from the library?')) return;
+    if (!await confirmAction({ title: 'Delete track', message: 'Delete this track from the library?', confirmLabel: 'Delete', danger: true })) return;
     try {
       await deleteTrack(id);
       entityCache.removeTrack(id);
@@ -1157,11 +1158,11 @@ function createLibraryStore() {
       drillAlbumTrackIds = drillAlbumTrackIds.filter((x) => x !== id);
       tracksTotal = Math.max(0, tracksTotal - 1);
       void loadCounts(true);
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { void alertMessage(e instanceof Error ? e.message : String(e)); }
   }
 
   async function handleDeleteAlbum(id: number) {
-    if (!confirm('Delete this album? Tracks will remain but lose their album association.')) return;
+    if (!await confirmAction({ title: 'Delete album', message: 'Delete this album? Tracks will remain but lose their album association.', confirmLabel: 'Delete', danger: true })) return;
     try {
       await deleteAlbum(id);
       entityCache.removeAlbum(id);
@@ -1170,11 +1171,11 @@ function createLibraryStore() {
       albumsTotal = Math.max(0, albumsTotal - 1);
       if (drillAlbumId === id) navigate(tab, drillArtistId ?? undefined);
       void loadCounts(true);
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { void alertMessage(e instanceof Error ? e.message : String(e)); }
   }
 
   async function handleDeleteArtist(id: number) {
-    if (!confirm('Delete this artist?')) return;
+    if (!await confirmAction({ title: 'Delete artist', message: 'Delete this artist?', confirmLabel: 'Delete', danger: true })) return;
     try {
       await deleteArtist(id);
       entityCache.removeArtist(id);
@@ -1182,16 +1183,18 @@ function createLibraryStore() {
       artistsTotal = Math.max(0, artistsTotal - 1);
       if (drillArtistId === id) navigate('artists');
       void loadCounts(true);
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { void alertMessage(e instanceof Error ? e.message : String(e)); }
   }
 
   async function handleDeletePlaylist(id: number) {
-    if (!confirm('Delete this playlist?')) return;
-    const deleteTracks = confirm(
-      'Also delete the tracks that belong to this playlist?\n\n' +
-      'OK → delete the playlist AND its tracks\n' +
-      'Cancel → delete only the playlist (tracks are kept)',
-    );
+    if (!await confirmAction({ title: 'Delete playlist', message: 'Delete this playlist?', confirmLabel: 'Delete', danger: true })) return;
+    const deleteTracks = await confirmAction({
+      title: 'Delete playlist tracks?',
+      message: 'Also delete the tracks that belong to this playlist?',
+      confirmLabel: 'Delete playlist & tracks',
+      cancelLabel: 'Keep tracks',
+      danger: true,
+    });
     try {
       await deletePlaylist(id, deleteTracks);
       entityCache.removePlaylist(id);
@@ -1200,7 +1203,7 @@ function createLibraryStore() {
       if (drillPlaylistId === id) navigate('playlists');
       if (deleteTracks) invalidateAll();
       void loadCounts(true);
-    } catch (e) { alert(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { void alertMessage(e instanceof Error ? e.message : String(e)); }
   }
 
   // ── Artist selection / merge ───────────────────────────────────────────────
@@ -1224,7 +1227,7 @@ function createLibraryStore() {
     const sourceIds = [...selectedArtistIds].filter(id => id !== targetId);
     const targetName = entityCache.getArtist(targetId)?.name ?? String(targetId);
     const sourceNames = sourceIds.map(id => entityCache.getArtist(id)?.name ?? String(id)).join(', ');
-    if (!confirm(`Merge "${sourceNames}" into "${targetName}"?\n\nThis cannot be undone.`)) return;
+    if (!await confirmAction({ title: 'Merge artists', message: `Merge "${sourceNames}" into "${targetName}"?\n\nThis cannot be undone.`, confirmLabel: 'Merge', danger: true })) return;
     mergeSaving = true;
     try {
       const updated = await mergeArtists(sourceIds, targetId);
@@ -1236,7 +1239,7 @@ function createLibraryStore() {
       clearArtistSelection();
       void loadCounts(true);
     } catch (e) {
-      alert(e instanceof Error ? e.message : String(e));
+      void alertMessage(e instanceof Error ? e.message : String(e));
     } finally {
       mergeSaving = false;
     }
@@ -1263,7 +1266,7 @@ function createLibraryStore() {
     const sourceIds = [...selectedAlbumIds].filter(id => id !== targetId);
     const targetTitle = entityCache.getAlbum(targetId)?.title ?? String(targetId);
     const sourceTitles = sourceIds.map(id => entityCache.getAlbum(id)?.title ?? String(id)).join(', ');
-    if (!confirm(`Merge "${sourceTitles}" into "${targetTitle}"?\n\nThis cannot be undone.`)) return;
+    if (!await confirmAction({ title: 'Merge albums', message: `Merge "${sourceTitles}" into "${targetTitle}"?\n\nThis cannot be undone.`, confirmLabel: 'Merge', danger: true })) return;
     albumMergeSaving = true;
     try {
       const updated = await mergeAlbums(sourceIds, targetId);
@@ -1275,7 +1278,7 @@ function createLibraryStore() {
       clearAlbumSelection();
       void loadCounts(true);
     } catch (e) {
-      alert(e instanceof Error ? e.message : String(e));
+      void alertMessage(e instanceof Error ? e.message : String(e));
     } finally {
       albumMergeSaving = false;
     }

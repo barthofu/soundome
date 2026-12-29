@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { confirmAction } from '../lib/confirmDialog.svelte';
+  import Select from '../lib/Select.svelte';
   import {
     getDuplicateGroups,
     getIgnoredDuplicates,
@@ -187,7 +189,7 @@
   }
 
   async function removeOrphans() {
-    if (orphans.length === 0 || !confirm(`Delete ${orphans.length} orphaned artist/album record(s)? This cannot be undone.`)) return;
+    if (orphans.length === 0 || !await confirmAction({ title: 'Delete orphaned records', message: `Delete ${orphans.length} orphaned artist/album record(s)? This cannot be undone.`, confirmLabel: 'Delete', danger: true })) return;
     cleanupWorking = true;
     cleanupError = null;
     try {
@@ -245,7 +247,7 @@
   }
 
   async function applyRemoteName(result: ReferenceAuditViewDto) {
-    if (!result.remote_name || !confirm(`Apply "${result.remote_name}" to "${result.local_name}"?`)) return;
+    if (!result.remote_name || !await confirmAction({ title: 'Apply remote name', message: `Apply "${result.remote_name}" to "${result.local_name}"?`, confirmLabel: 'Apply' })) return;
     try {
       await applyRemoteAuditName(result.id);
       await loadRemoteResults();
@@ -264,7 +266,7 @@
   }
 
   async function removeAuditedReference(result: ReferenceAuditViewDto) {
-    if (!confirm(`Delete the ${result.platform ?? 'unknown platform'} reference from "${result.local_name}"? This cannot be undone.`)) return;
+    if (!await confirmAction({ title: 'Delete reference', message: `Delete the ${result.platform ?? 'unknown platform'} reference from "${result.local_name}"? This cannot be undone.`, confirmLabel: 'Delete', danger: true })) return;
     try {
       await deleteAuditedReference(result.id);
       await loadRemoteResults();
@@ -322,7 +324,7 @@
     const qualityNote = group.entity_type === 'track'
       ? '\n\nThe recording selected by Soundome’s existing quality comparator and its metadata will be kept; the selected row ID will survive.'
       : '';
-    if (!confirm(`Merge ${sources.map(candidate => `"${candidate.name}"`).join(', ')} into "${target.name}"?${qualityNote}\n\nThis cannot be undone.`)) return;
+    if (!await confirmAction({ title: 'Merge duplicates', message: `Merge ${sources.map(candidate => `"${candidate.name}"`).join(', ')} into "${target.name}"?${qualityNote}\n\nThis cannot be undone.`, confirmLabel: 'Merge', danger: true })) return;
 
     const key = groupKey(group);
     activeGroup = key;
@@ -352,7 +354,7 @@
       }
     }
     const names = group.candidates.map(candidate => `"${candidate.name}"`).join(', ');
-    if (!confirm(`Mark every pair in this group as not a duplicate?\n\n${names}\n\nYou can undo this later in the ignored-pairs list.`)) return;
+    if (!await confirmAction({ title: 'Not a duplicate', message: `Mark every pair in this group as not a duplicate?\n\n${names}\n\nYou can undo this later in the ignored-pairs list.`, confirmLabel: 'Mark not a duplicate' })) return;
 
     const key = groupKey(group);
     activeGroup = key;
@@ -375,7 +377,7 @@
     const excluded = group.candidates.find(candidate => candidate.id === excludedId);
     const otherCandidates = group.candidates.filter(candidate => candidate.id !== excludedId);
     if (!excluded || otherCandidates.length < 2) return;
-    if (!confirm(`Remove "${excluded.name}" from this group?\n\nSoundome will persistently mark it as unrelated to each of the other ${otherCandidates.length} items. It can still be suggested with different entities later.`)) return;
+    if (!await confirmAction({ title: 'Exclude from group', message: `Remove "${excluded.name}" from this group?\n\nSoundome will persistently mark it as unrelated to each of the other ${otherCandidates.length} items. It can still be suggested with different entities later.`, confirmLabel: 'Exclude' })) return;
 
     const key = groupKey(group);
     activeGroup = key;
@@ -833,18 +835,28 @@
             aria-label="Search remote audit results"
           />
         </div>
-        <select class="filter-select" bind:value={remotePlatformFilter} aria-label="Filter by platform">
-          <option value="all">All platforms</option>
-          {#each [...new Set(remoteResults.map(result => result.platform).filter((platform): platform is string => platform != null))].sort() as platform}
-            <option value={platform}>{platform}</option>
-          {/each}
-        </select>
-        <select class="filter-select" bind:value={remoteEntityFilter} aria-label="Filter by item type">
-          <option value="all">All item types</option>
-          <option value="artist">Artists</option>
-          <option value="album">Albums</option>
-          <option value="track">Tracks</option>
-        </select>
+        <Select
+          ariaLabel="Filter by platform"
+          bind:value={remotePlatformFilter}
+          active={remotePlatformFilter !== 'all'}
+          options={[
+            { value: 'all', label: 'All platforms' },
+            ...[...new Set(remoteResults.map(result => result.platform).filter((platform): platform is string => platform != null))]
+              .sort()
+              .map(platform => ({ value: platform, label: platform })),
+          ]}
+        />
+        <Select
+          ariaLabel="Filter by item type"
+          bind:value={remoteEntityFilter}
+          active={remoteEntityFilter !== 'all'}
+          options={[
+            { value: 'all', label: 'All item types' },
+            { value: 'artist', label: 'Artists' },
+            { value: 'album', label: 'Albums' },
+            { value: 'track', label: 'Tracks' },
+          ]}
+        />
       </div>
 
       {#if remoteError}

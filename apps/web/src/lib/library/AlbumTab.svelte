@@ -5,6 +5,7 @@
   import AlbumGrid from './AlbumGrid.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
+  import { openContextMenu } from '../contextMenu.svelte';
   import { runNavigation } from '../navigation-motion';
   import { infiniteScroll } from '../utils/infiniteScroll';
   import type { LibraryAlbumDto, LibraryTrackDto } from '../types';
@@ -133,6 +134,19 @@
               style={lib.albumMergePicking && !sel ? 'opacity:0.3;pointer-events:none' : ''}
               onmouseenter={() => (lib.hoveredItem = { type: 'album', id: a.id })}
               onmouseleave={() => (lib.hoveredItem = null)}
+              oncontextmenu={(e) => {
+                if (lib.albumMergePicking) return;
+                openContextMenu(e, {
+                  title: a.title,
+                  items: [
+                    { label: 'Open album', icon: 'album', onSelect: () => runNavigation(() => lib.drillIntoAlbum(a)) },
+                    { label: sel ? 'Selected' : 'Select', icon: 'checkbox-on', pressed: sel, onSelect: () => lib.toggleAlbumSelection(a.id) },
+                    { type: 'separator' },
+                    { label: 'Edit album', icon: 'pencil', onSelect: () => lib.startEditAlbum(a) },
+                    { label: 'Delete album', icon: 'trash', danger: true, onSelect: () => lib.handleDeleteAlbum(a.id) },
+                  ],
+                });
+              }}
               onclick={(e) => {
                 if (lib.albumMergePicking) { if (sel) lib.pickAlbumMergeTarget(a.id); }
                 else if (e.shiftKey) { e.preventDefault(); lib.toggleAlbumSelection(a.id); }

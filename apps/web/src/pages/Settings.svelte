@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runNavigation } from '../lib/navigation-motion';
+  import Checkbox from '../lib/Checkbox.svelte';
+  import Select from '../lib/Select.svelte';
   import {
     getAppSettings,
     updateAppSettings,
@@ -855,31 +857,26 @@
 
     <div class="cfg-control">
       {#if field.type === 'boolean'}
-        <label class="scrobble-toggle">
-          <input
-            id={`cfg-${field.key}`}
-            type="checkbox"
-            checked={Boolean(drafts[field.key])}
-            disabled={locked || cfgSaving}
-            onchange={(e) => { drafts[field.key] = (e.currentTarget as HTMLInputElement).checked; }}
-          />
-          <span>{drafts[field.key] ? 'Enabled' : 'Disabled'}</span>
-        </label>
-      {:else if field.type === 'select'}
-        <select
+        <Checkbox
           id={`cfg-${field.key}`}
-          class="input"
+          class="scrobble-toggle"
+          checked={Boolean(drafts[field.key])}
+          disabled={locked || cfgSaving}
+          onchange={(checked) => { drafts[field.key] = checked; }}
+          label={drafts[field.key] ? 'Enabled' : 'Disabled'}
+        />
+      {:else if field.type === 'select'}
+        <Select
+          id={`cfg-${field.key}`}
+          fullWidth
           value={String(drafts[field.key] ?? '')}
           disabled={locked || cfgSaving}
-          onchange={(e) => { drafts[field.key] = (e.currentTarget as HTMLSelectElement).value; }}
-        >
-          {#if field.nullable}
-            <option value="">— Default / None —</option>
-          {/if}
-          {#each field.options ?? [] as opt}
-            <option value={String(opt.value)}>{opt.label}</option>
-          {/each}
-        </select>
+          onchange={(val) => { drafts[field.key] = val; }}
+          options={[
+            ...(field.nullable ? [{ value: '', label: '— Default / None —' }] : []),
+            ...(field.options ?? []).map((opt) => ({ value: String(opt.value), label: opt.label })),
+          ]}
+        />
       {:else}
         <input
           id={`cfg-${field.key}`}
@@ -1132,15 +1129,13 @@
         {#if spaLoading}
           <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading…</p>
         {:else}
-          <label class="scrobble-toggle">
-            <input
-              type="checkbox"
-              checked={spaStatus?.direct_audio_enabled ?? false}
-              disabled={spaPending || spaStatus?.config_override !== null}
-              onchange={handleToggleSpotifyDirectAudio}
-            />
-            <span>Download audio directly with librespot</span>
-          </label>
+          <Checkbox
+            class="scrobble-toggle"
+            checked={spaStatus?.direct_audio_enabled ?? false}
+            disabled={spaPending || spaStatus?.config_override !== null}
+            onchange={() => handleToggleSpotifyDirectAudio()}
+            label="Download audio directly with librespot"
+          />
           {#if spaStatus?.config_override !== null && spaStatus?.config_override !== undefined}
             <p class="provider-note">
               Locked by <code>downloader.prefer_spotify_audio = {String(spaStatus.config_override)}</code> in config/env.
@@ -1247,10 +1242,12 @@
           <p class="provider-note">
             Connected as <strong>{lfmStatus.username ?? 'your account'}</strong>
           </p>
-          <label class="scrobble-toggle">
-            <input type="checkbox" checked={scrobbleOn} onchange={toggleScrobble} />
-            <span>Scrobble what I play</span>
-          </label>
+          <Checkbox
+            class="scrobble-toggle"
+            checked={scrobbleOn}
+            onchange={() => toggleScrobble()}
+            label="Scrobble what I play"
+          />
           <div class="provider-actions">
             <button class="btn-danger" disabled={lfmPending} onclick={handleLastfmDisconnect}>
               {#if lfmPending}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Disconnecting{:else}<i class="pxi pxi-unlink" aria-hidden="true"></i>Disconnect{/if}

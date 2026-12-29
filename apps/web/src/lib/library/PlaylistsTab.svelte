@@ -4,6 +4,7 @@
   import CardActions from './CardActions.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
+  import Select from '../Select.svelte';
   import {
     getPlaylistTracks,
     getSyncSchedules,
@@ -14,10 +15,12 @@
   import { pop } from '../motion';
   import { runNavigation } from '../navigation-motion';
   import { infiniteScroll } from '../utils/infiniteScroll';
-  import type { LibraryTrackDto, PlaylistTrackDto } from '../types';
+  import { openContextMenu, type ContextMenuItem } from '../contextMenu.svelte';
+  import type { LibraryPlaylistDto, LibraryTrackDto, PlaylistTrackDto } from '../types';
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
   let loadingPlayId: number | null = $state(null);
+  let playlistView: 'columns' | 'grid' = $state('columns');
 
   // ── Scheduled sync (one-click subscribe by source_url) ──────────────────────
   let syncSchedules: SyncScheduleDto[] = $state([]);
@@ -143,6 +146,62 @@
     const n = lib.drillPlaylistTracks.length;
     return [source, owner, `${n} track${n !== 1 ? 's' : ''}`, totalDuration(lib.drillPlaylistTracks)].filter(Boolean).join(' · ');
   }
+
+  function playlistCardMenuItems(p: LibraryPlaylistDto): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [
+      { label: 'Open playlist', icon: 'bulletlist', onSelect: () => runNavigation(() => lib.drillIntoPlaylist(p)) },
+    ];
+    if (player) {
+      items.push({
+        label: 'Play playlist',
+        icon: 'play',
+        disabled: loadingPlayId === p.id,
+        onSelect: () => void playPlaylistFromCard(p.id),
+      });
+    }
+    if (p.source_url) {
+      const url = p.source_url;
+      items.push({
+        label: 'Open source',
+        icon: 'external-link',
+        onSelect: () => window.open(url, '_blank', 'noopener,noreferrer'),
+      });
+    }
+    items.push(
+      { type: 'separator' },
+      { label: 'Delete playlist', icon: 'trash', danger: true, onSelect: () => lib.handleDeletePlaylist(p.id) },
+    );
+    return items;
+  }
+
+  function playlistTrackMenuItems(t: PlaylistTrackDto): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [];
+    if (player && t.file_path) {
+      const playing = player.isPlaying(t.id);
+      items.push({
+        label: playing ? 'Pause' : 'Play',
+        icon: playing ? 'pause' : 'play',
+        onSelect: () => player.play(toLibraryTrack(t), playableTracks),
+      });
+    }
+    if (t.album?.id) {
+      const albumId = t.album.id;
+      items.push({
+        label: 'Open album',
+        icon: 'album',
+        onSelect: () => runNavigation(() => lib.navigate('albums', undefined, albumId)),
+      });
+    }
+    if (t.artists[0]?.id) {
+      const artistId = t.artists[0].id;
+      items.push({
+        label: 'Open artist',
+        icon: 'user',
+        onSelect: () => runNavigation(() => lib.navigate('artists', artistId)),
+      });
+    }
+    return items;
+  }
 </script>
 
 <!-- ── PLAYLIST DETAIL ──────────────────────────────────────────────────────── -->
@@ -225,6 +284,7 @@
                 class:playing={current}
                 class:unavailable={t.needs_validation || !t.file_path}
                 title={t.needs_validation ? 'Awaiting validation' : !t.file_path ? 'Audio unavailable' : undefined}
+                oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: playlistTrackMenuItems(t) })}
                 onclick={() => { if (player && t.file_path) player.play(toLibraryTrack(t), playableTracks); }}
               >
                 <td class="mono pl-idx">
@@ -266,39 +326,27 @@
     {/snippet}
     {#snippet children()}
       <div class="opt-row filter-controls">
-        <span class="filter-field">
-          <select
-            class="filter-select"
-            class:active={lib.playlistSource !== ''}
-            aria-label="Filter by source"
-            title="Filter by source"
-            bind:value={lib.playlistSource}
-          >
-            <option value="">All sources</option>
-            {#each lib.playlistSources as src (src)}
-              <option value={src}>{src}</option>
-            {/each}
-          </select>
-          <i class="pxi pxi-chevron-down trail" aria-hidden="true"></i>
-        </span>
-        <span class="filter-field">
-          <select
-            class="filter-select"
-            class:active={lib.playlistOwner !== ''}
-            aria-label="Filter by author"
-            title="Filter by author"
-            bind:value={lib.playlistOwner}
-          >
-            <option value="">All authors</option>
-            {#each lib.playlistOwners as owner (owner)}
-              <option value={owner}>{owner}</option>
-            {/each}
-            {#if lib.playlistHasUnknownOwner}
-              <option value="__none__">Unknown</option>
-            {/if}
-          </select>
-          <i class="pxi pxi-chevron-down trail" aria-hidden="true"></i>
-        </span>
+        <Select
+          ariaLabel="Filter by source"
+          title="Filter by source"
+          bind:value={lib.playlistSource}
+          active={lib.playlistSource !== ''}
+          options={[
+            { value: '', label: 'All sources' },
+            ...lib.playlistSources.map((src) => ({ value: src, label: src })),
+          ]}
+        />
+        <Select
+          ariaLabel="Filter by author"
+          title="Filter by author"
+          bind:value={lib.playlistOwner}
+          active={lib.playlistOwner !== ''}
+          options={[
+            { value: '', label: 'All authors' },
+            ...lib.playlistOwners.map((owner) => ({ value: owner, label: owner })),
+            ...(lib.playlistHasUnknownOwner ? [{ value: '__none__', label: 'Unknown' }] : []),
+          ]}
+        />
       </div>
       <div class="opt-row">
         <button class="btn-header" onclick={lib.handleRefresh} disabled={lib.refreshing}>
@@ -318,7 +366,10 @@
   {:else}
     <div class="card-grid">
       {#each lib.filteredPlaylists as p (p.id)}
-        <div class="card clickable">
+        <div
+          class="card clickable"
+          oncontextmenu={(e) => openContextMenu(e, { title: p.name, items: playlistCardMenuItems(p) })}
+        >
           <button class="card-main" onclick={() => runNavigation(() => lib.drillIntoPlaylist(p))}>
             <div class="cover-wrap">
               <PixelCover src={remoteCover(p.cover)} seed="playlist:{p.id}" alt={p.name} />

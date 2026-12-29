@@ -5,7 +5,6 @@
   import AlbumTab from '../lib/library/AlbumTab.svelte';
   import TracksTab from '../lib/library/TracksTab.svelte';
   import PlaylistsTab from '../lib/library/PlaylistsTab.svelte';
-  import EditModal from '../lib/library/EditModal.svelte';
   import { GLOBAL_PLAYER, type GlobalPlayer } from '../lib/player';
   import { runNavigation } from '../lib/navigation-motion';
   let { onNavigateLiked }: { onNavigateLiked?: () => void } = $props();
@@ -184,8 +183,6 @@
     <TracksTab />
   {/if}
 </div>
-
-<EditModal />
 
 
 <style>

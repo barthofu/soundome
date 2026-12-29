@@ -7,6 +7,7 @@
   import CardActions from './CardActions.svelte';
   import LibraryOptions from './LibraryOptions.svelte';
   import PixelCover from '../PixelCover.svelte';
+  import { openContextMenu } from '../contextMenu.svelte';
   import { runNavigation } from '../navigation-motion';
   import { infiniteScroll } from '../utils/infiniteScroll';
   import type { LibraryAlbumDto, LibraryTrackDto } from '../types';
@@ -111,6 +112,15 @@
         <div class="card clickable"
           onmouseenter={() => (lib.hoveredItem = { type: 'album', id: a.id })}
           onmouseleave={() => (lib.hoveredItem = null)}
+          oncontextmenu={(e) => openContextMenu(e, {
+            title: a.title,
+            items: [
+              { label: 'Open album', icon: 'album', onSelect: () => runNavigation(() => lib.drillIntoAlbum(a)) },
+              { type: 'separator' },
+              { label: 'Edit album', icon: 'pencil', onSelect: () => lib.startEditAlbum(a) },
+              { label: 'Delete album', icon: 'trash', danger: true, onSelect: () => lib.handleDeleteAlbum(a.id) },
+            ],
+          })}
           onclick={() => runNavigation(() => lib.drillIntoAlbum(a))} role="button" tabindex="0"
           onkeydown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') runNavigation(() => lib.drillIntoAlbum(a)); }}>
           <div class="cover-wrap">
@@ -236,6 +246,19 @@
               style={lib.mergePicking && !sel ? 'opacity:0.3;pointer-events:none' : ''}
               onmouseenter={() => (lib.hoveredItem = { type: 'artist', id: a.id })}
               onmouseleave={() => (lib.hoveredItem = null)}
+              oncontextmenu={(e) => {
+                if (lib.mergePicking) return;
+                openContextMenu(e, {
+                  title: a.name,
+                  items: [
+                    { label: 'Open artist', icon: 'user', onSelect: () => runNavigation(() => lib.drillIntoArtist(a)) },
+                    { label: sel ? 'Selected' : 'Select', icon: 'checkbox-on', pressed: sel, onSelect: () => lib.toggleArtistSelection(a.id) },
+                    { type: 'separator' },
+                    { label: 'Edit artist', icon: 'pencil', onSelect: () => lib.startEditArtist(a) },
+                    { label: 'Delete artist', icon: 'trash', danger: true, onSelect: () => lib.handleDeleteArtist(a.id) },
+                  ],
+                });
+              }}
               onclick={(e) => {
                 if (lib.mergePicking) { if (sel) lib.pickMergeTarget(a.id); }
                 else if (e.shiftKey) { e.preventDefault(); lib.toggleArtistSelection(a.id); }
@@ -275,6 +298,19 @@
           style={lib.mergePicking && !sel ? 'opacity:0.3;pointer-events:none' : ''}
           onmouseenter={() => (lib.hoveredItem = { type: 'artist', id: a.id })}
           onmouseleave={() => (lib.hoveredItem = null)}
+          oncontextmenu={(e) => {
+            if (lib.mergePicking) return;
+            openContextMenu(e, {
+              title: a.name,
+              items: [
+                { label: 'Open artist', icon: 'user', onSelect: () => runNavigation(() => lib.drillIntoArtist(a)) },
+                { label: sel ? 'Selected' : 'Select', icon: 'checkbox-on', pressed: sel, onSelect: () => lib.toggleArtistSelection(a.id) },
+                { type: 'separator' },
+                { label: 'Edit artist', icon: 'pencil', onSelect: () => lib.startEditArtist(a) },
+                { label: 'Delete artist', icon: 'trash', danger: true, onSelect: () => lib.handleDeleteArtist(a.id) },
+              ],
+            });
+          }}
           onclick={(e) => {
             if (lib.mergePicking) { if (sel) lib.pickMergeTarget(a.id); }
             else if (e.shiftKey) { e.preventDefault(); lib.toggleArtistSelection(a.id); }

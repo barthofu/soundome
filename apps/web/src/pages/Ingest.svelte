@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import Checkbox from '../lib/Checkbox.svelte';
   import {
     listIngestFiles,
     ingestFile,
@@ -514,10 +515,12 @@
 
   <section class="schedule">
     <i class="pxi pxi-clock schedule-ic" aria-hidden="true"></i>
-    <label class="switch-label">
-      <input type="checkbox" bind:checked={pollEnabled} onchange={applyPollSchedule} />
-      <span>Auto-ingest every</span>
-    </label>
+    <Checkbox
+      class="switch-label"
+      bind:checked={pollEnabled}
+      onchange={() => applyPollSchedule()}
+      label="Auto-ingest every"
+    />
     <div class="interval" class:disabled={!pollEnabled}>
       <input
         type="number"

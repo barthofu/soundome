@@ -11,6 +11,8 @@
   import { pop } from '../motion';
   import { phone } from '../viewport.svelte';
   import { infiniteScroll } from '../utils/infiniteScroll';
+  import { openContextMenu, type ContextMenuItem } from '../contextMenu.svelte';
+  import type { LibraryTrackDto } from '../types';
 
   const player = getContext<LibraryPlayer | undefined>(LIBRARY_PLAYER);
 
@@ -22,6 +24,45 @@
 
   function coverUrl(src: string | null): string | null {
     return src && /^(https?:\/\/|\/)/.test(src) ? src : null;
+  }
+
+  function trackMenuItems(t: LibraryTrackDto): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [];
+    if (player && t.file_path) {
+      const playing = player.isPlaying(t.id);
+      items.push({
+        label: playing ? 'Pause' : 'Play',
+        icon: playing ? 'pause' : 'play',
+        onSelect: () => player.play(t, lib.filteredTracks),
+      });
+    }
+    items.push(
+      {
+        label: t.rating === 'liked' ? 'Remove like' : 'Like track',
+        icon: 'thumbs-up',
+        pressed: t.rating === 'liked',
+        onSelect: () => lib.setRating(t, t.rating === 'liked' ? null : 'liked'),
+      },
+      {
+        label: t.rating === 'disliked' ? 'Remove dislike' : 'Dislike track',
+        icon: 'thumbs-down',
+        pressed: t.rating === 'disliked',
+        onSelect: () => lib.setRating(t, t.rating === 'disliked' ? null : 'disliked'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Edit track',
+        icon: 'pencil',
+        onSelect: () => lib.startEditTrack(t),
+      },
+      {
+        label: 'Delete track',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => lib.handleDeleteTrack(t.id),
+      },
+    );
+    return items;
   }
 </script>
 
@@ -90,7 +131,8 @@
           class:unavailable={t.needs_validation || !t.file_path}
           class:playing={player?.isCurrent(t.id)}
           onmouseenter={() => (lib.hoveredItem = { type: 'track', id: t.id })}
-          onmouseleave={() => (lib.hoveredItem = null)}>
+          onmouseleave={() => (lib.hoveredItem = null)}
+          oncontextmenu={(e) => openContextMenu(e, { title: t.title, items: trackMenuItems(t) })}>
           <div class="cover-wrap">
             <PixelCover src={coverUrl(t.cover)} seed={trackCoverSeed(t)} alt={t.title} />
           </div>

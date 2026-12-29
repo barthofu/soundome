@@ -5,6 +5,7 @@
   import ArtistMultiSelect from './library/ArtistMultiSelect.svelte';
   import StatefulButton from './StatefulButton.svelte';
   import PixelCover from './PixelCover.svelte';
+  import { openContextMenu, type ContextMenuItem } from './contextMenu.svelte';
 
   interface Props {
     track: PendingValidationDto;
@@ -234,6 +235,39 @@
     return c.references?.find((r) => r.external_url)?.external_url ?? null;
   }
   let coverSrc = $derived(track.cover && /^(https?:\/\/|\/)/.test(track.cover) ? track.cover : null);
+
+  function validationMenuItems(): ContextMenuItem[] {
+    const items: ContextMenuItem[] = [
+      { label: 'Edit metadata', icon: 'pencil', onSelect: () => startEdit() },
+    ];
+    if (onApprove) {
+      items.push({
+        label: 'Approve',
+        icon: 'check',
+        onSelect: () => approve().catch((e) => { actionError = e instanceof Error ? e.message : String(e); }),
+      });
+    }
+    if (sourceUrl) {
+      const url = sourceUrl;
+      items.push({
+        label: 'Open source',
+        icon: 'external-link',
+        onSelect: () => window.open(url, '_blank', 'noopener,noreferrer'),
+      });
+    }
+    if (onReject) {
+      items.push(
+        { type: 'separator' },
+        {
+          label: 'Reject & delete',
+          icon: 'trash',
+          danger: true,
+          onSelect: () => reject().catch((e) => { actionError = e instanceof Error ? e.message : String(e); }),
+        },
+      );
+    }
+    return items;
+  }
 </script>
 
 <article
@@ -242,6 +276,10 @@
   bind:this={cardEl}
   onmouseenter={() => (hovered = true)}
   onmouseleave={() => (hovered = false)}
+  oncontextmenu={(e) => {
+    if (editing) return;
+    openContextMenu(e, { title: track.title, items: validationMenuItems() });
+  }}
   out:slide={{ duration: reduce ? 0 : 240 }}
 >
   <div class="vcard-head">

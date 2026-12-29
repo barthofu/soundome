@@ -4,6 +4,8 @@
   import MissingFiles from '../lib/MissingFiles.svelte';
   import MissingLyrics from '../lib/MissingLyrics.svelte';
   import { runNavigation } from '../lib/navigation-motion';
+  import { confirmAction } from '../lib/confirmDialog.svelte';
+  import Checkbox from '../lib/Checkbox.svelte';
   import {
     embedArtwork,
     backfillFingerprints,
@@ -176,7 +178,7 @@
   }
 
   async function handleDelete(id: number) {
-    if (!confirm('Remove this subscription from scheduled sync?')) return;
+    if (!await confirmAction({ title: 'Remove subscription', message: 'Remove this subscription from scheduled sync?', confirmLabel: 'Remove', danger: true })) return;
     try {
       await deleteSyncSchedule(id);
       schedules = schedules.filter((s) => s.id !== id);
@@ -338,10 +340,12 @@
               disabled={savingSettings}
               required
             />
-            <label class="enabled-toggle">
-              <input type="checkbox" bind:checked={enabledDraft} disabled={savingSettings} />
-              Enabled
-            </label>
+            <Checkbox
+              class="enabled-toggle"
+              bind:checked={enabledDraft}
+              disabled={savingSettings}
+              label="Enabled"
+            />
             <button type="submit" class="btn-accent" disabled={savingSettings || !cronDraft.trim()}>
               {#if savingSettings}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save{/if}
             </button>

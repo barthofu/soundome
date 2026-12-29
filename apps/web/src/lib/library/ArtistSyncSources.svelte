@@ -2,6 +2,7 @@
   import { getSyncSchedules, createSyncSchedule, deleteSyncSchedule } from '../api';
   import type { SyncScheduleDto } from '../api';
   import type { ReferenceDto } from '../types';
+  import Checkbox from '../Checkbox.svelte';
 
   let { artistId, artistName, references }: {
     artistId: number;
@@ -90,15 +91,14 @@
     <div class="sync-sources">
       {#each sources as ref (ref.id)}
         {@const subscribed = ref.id != null && !!findSubscription(ref.id)}
-        <label class="sync-source" class:active={subscribed}>
-          <input
-            type="checkbox"
+        <span class="sync-source" class:active={subscribed}>
+          <Checkbox
             checked={subscribed}
             disabled={ref.id == null || syncTogglingRefId === ref.id}
             onchange={() => ref.id != null && toggleSourceSync(ref.id)}
+            label={ref.platform}
           />
-          {ref.platform}
-        </label>
+        </span>
       {/each}
     </div>
   {/if}

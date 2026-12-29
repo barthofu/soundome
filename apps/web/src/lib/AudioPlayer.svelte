@@ -25,6 +25,7 @@
 
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import Checkbox from './Checkbox.svelte';
   import type { PlayerTrack, TrackSource } from './player';
   import { usesNativeAudio } from './player';
   import Waveform from './Waveform.svelte';
@@ -1175,14 +1176,12 @@
               use:portal
             ></button>
             <div class="eq-pop" style={eqStyle} use:portal>
-              <label class="norm-toggle">
-                <input
-                  type="checkbox"
-                  checked={normalizeEnabled}
-                  onchange={(e) => setNormalize(e.currentTarget.checked)}
-                />
-                <span>Normalize volume</span>
-              </label>
+              <Checkbox
+                class="norm-toggle"
+                checked={normalizeEnabled}
+                onchange={(checked) => setNormalize(checked)}
+                label="Normalize volume"
+              />
               <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} />
             </div>
           {/if}
@@ -1303,14 +1302,12 @@
 
     {#if eqOpen && expanded && !nativeAudio}
       <div class="np-eq">
-        <label class="norm-toggle">
-          <input
-            type="checkbox"
-            checked={normalizeEnabled}
-            onchange={(e) => setNormalize(e.currentTarget.checked)}
-          />
-          <span>Normalize volume</span>
-        </label>
+        <Checkbox
+          class="norm-toggle"
+          checked={normalizeEnabled}
+          onchange={(checked) => setNormalize(checked)}
+          label="Normalize volume"
+        />
         <EqPanel bind:state={eqState} onUpdate={handleEqUpdate} />
       </div>
     {/if}

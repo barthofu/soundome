@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { ReferenceDto, AddReferenceBody } from '../types';
+  import { confirmAction, alertMessage } from '../confirmDialog.svelte';
+  import Select from '../Select.svelte';
 
   interface Props {
     references: ReferenceDto[];
@@ -75,18 +77,18 @@
       });
       resetForm();
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     } finally {
       saving = false;
     }
   }
 
   async function handleDelete(ref: ReferenceDto) {
-    if (!confirm('Remove this reference?')) return;
+    if (!await confirmAction({ title: 'Remove reference', message: 'Remove this reference?', confirmLabel: 'Remove', danger: true })) return;
     try {
       await onDelete(ref);
     } catch (err) {
-      alert(err instanceof Error ? err.message : String(err));
+      void alertMessage(err instanceof Error ? err.message : String(err));
     }
   }
 </script>
@@ -104,11 +106,12 @@
       <div class="ref-form-row">
         <label class="ref-field ref-field-type">
           Type
-          <select bind:value={refType}>
-            {#each REF_TYPES as t}
-              <option value={t}>{refTypeLabel(t)}</option>
-            {/each}
-          </select>
+          <Select
+            fullWidth
+            ariaLabel="Reference type"
+            bind:value={refType}
+            options={REF_TYPES.map((t) => ({ value: t, label: refTypeLabel(t) }))}
+          />
         </label>
         <label class="ref-field ref-field-link">
           Link
@@ -129,11 +132,12 @@
         <div class="ref-form-row">
           <label class="ref-field">
             Platform
-            <select bind:value={platformOverride}>
-              {#each PLATFORM_OVERRIDES as p}
-                <option value={p}>{platformLabel(p)}</option>
-              {/each}
-            </select>
+            <Select
+              fullWidth
+              ariaLabel="Platform"
+              bind:value={platformOverride}
+              options={PLATFORM_OVERRIDES.map((p) => ({ value: p, label: platformLabel(p) }))}
+            />
           </label>
           <label class="ref-field">
             External ID
