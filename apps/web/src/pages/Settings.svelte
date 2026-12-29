@@ -122,6 +122,7 @@
         { key: 'downloader.slskd.url', label: 'slskd URL', type: 'string', nullable: true, placeholder: 'http://localhost:5030' },
         { key: 'downloader.slskd.api_key', label: 'slskd API key', type: 'secret', nullable: true },
         { key: 'downloader.slskd.prefer_lossless', label: 'Prefer lossless', type: 'boolean' },
+        { key: 'downloader.slskd.prefer_compressed', label: 'Prefer compressed', type: 'boolean' },
       ],
     },
     {

@@ -458,6 +458,7 @@ fn score_candidate(
     peer: &SearchPeerResponse,
     file: &SlskdFile,
     prefer_lossless: bool,
+    prefer_compressed: bool,
     min_bitrate_kbps: Option<u32>,
     max_queue_length: Option<u32>,
 ) -> Option<i64> {
@@ -524,7 +525,13 @@ fn score_candidate(
         score -= (peer.queue_length.min(200) / 5) as i64;
     }
     if lossless {
-        score += if prefer_lossless { 60 } else { 20 };
+        score += if prefer_lossless {
+            60
+        } else if prefer_compressed {
+            -40
+        } else {
+            20
+        };
     } else if let Some(br) = file.bit_rate {
         score += (br.min(320) / 10) as i64;
     }
@@ -953,6 +960,7 @@ impl Provider for Slskd {
                         peer,
                         file,
                         cfg.prefer_lossless,
+                        cfg.prefer_compressed,
                         cfg.min_bitrate_kbps,
                         cfg.max_queue_length,
                     )

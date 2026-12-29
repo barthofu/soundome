@@ -704,6 +704,10 @@ pub struct SlskdConfig {
     /// Prefer lossless files (FLAC/WAV/AIFF/ALAC) over lossy ones. Defaults to `true`.
     #[serde(default = "SlskdConfig::default_prefer_lossless")]
     pub prefer_lossless: bool,
+    /// Prefer lossy (compressed) files over lossless ones. Defaults to `false`.
+    /// Ignored when `prefer_lossless` is `true`. Setting both to `false` keeps the neutral scoring.
+    #[serde(default)]
+    pub prefer_compressed: bool,
 }
 
 impl Default for SlskdConfig {
@@ -721,6 +725,7 @@ impl Default for SlskdConfig {
             max_queue_length: Self::default_max_queue_length(),
             min_bitrate_kbps: None,
             prefer_lossless: Self::default_prefer_lossless(),
+            prefer_compressed: false,
         }
     }
 }
