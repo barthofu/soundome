@@ -84,8 +84,17 @@
     const nextItems = items;
     untrack(() => {
       if (nextItems === previousItems) return;
+      const isAppend =
+        previousItems !== undefined &&
+        previousItems.length > 0 &&
+        nextItems.length >= previousItems.length &&
+        previousItems.every((item, i) => item.id === nextItems[i]?.id);
       previousItems = nextItems;
       if (!panel) return;
+      if (isAppend) {
+        tick().then(() => { if (panel) measure(); });
+        return;
+      }
       const focused = document.activeElement;
       if (!focused || !panel.contains(focused) || !focused.matches('input, textarea, select')) panel.scrollTop = 0;
       startRow = 0;
