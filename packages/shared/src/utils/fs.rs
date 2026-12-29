@@ -1,7 +1,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use config::GLOBAL_CONFIG;
+use config::Config;
 
 /**
  * Get the path of a file relative to the project root
@@ -78,7 +78,7 @@ pub fn path_is_within_root(path: &Path, root: &Path) -> bool {
 /// Config-backed resolver used at the database boundary. If configuration is
 /// not initialized (for example in isolated mapper tests), leave the path as-is.
 pub fn resolve_track_file_path_from_config(stored_path: &Path, needs_validation: bool) -> PathBuf {
-    let Some(config) = GLOBAL_CONFIG.get() else {
+    let Some(config) = Config::try_get() else {
         return stored_path.to_path_buf();
     };
 
@@ -96,7 +96,7 @@ pub fn track_file_path_for_storage_from_config(
     file_path: &Path,
     needs_validation: bool,
 ) -> PathBuf {
-    let Some(config) = GLOBAL_CONFIG.get() else {
+    let Some(config) = Config::try_get() else {
         return file_path.to_path_buf();
     };
 

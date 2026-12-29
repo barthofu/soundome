@@ -22,7 +22,9 @@ use tokio::sync::Semaphore;
 
 use crate::Provider;
 
-const AUDIO_EXTENSIONS: &[&str] = &["flac", "wav", "aiff", "aif", "alac", "m4a", "mp3", "ogg", "opus"];
+const AUDIO_EXTENSIONS: &[&str] = &[
+    "flac", "wav", "aiff", "aif", "alac", "m4a", "mp3", "ogg", "opus",
+];
 const LOSSLESS_EXTENSIONS: &[&str] = &["flac", "wav", "aiff", "aif", "alac"];
 
 /// `slskd` runs at most 2 concurrent Soulseek searches internally (`maximumConcurrentSearches = 2`);
@@ -97,7 +99,10 @@ impl Slskd {
 
         let status = resp.status();
         if status.as_u16() == 401 || status.as_u16() == 403 {
-            return Err(Error::Http("slskd".to_string(), format!("unauthorized ({status})")));
+            return Err(Error::Http(
+                "slskd".to_string(),
+                format!("unauthorized ({status})"),
+            ));
         }
         if !status.is_success() {
             return Err(Error::Http("slskd".to_string(), format!("status {status}")));
@@ -557,7 +562,10 @@ fn parse_slskd_url(url: &str) -> SoundomeResult<(&str, u64, &str)> {
 
 /// Resolve the completed file on the local filesystem using `remote_path_prefix`
 /// -> `local_path_prefix` mapping and/or `download_dir`.
-fn resolve_downloaded_file(remote_filename: &str, cfg: &config::models::SlskdConfig) -> Option<PathBuf> {
+fn resolve_downloaded_file(
+    remote_filename: &str,
+    cfg: &config::models::SlskdConfig,
+) -> Option<PathBuf> {
     let normalized = remote_filename.replace('\\', "/");
 
     if let (Some(remote_prefix), Some(local_prefix)) = (
@@ -578,7 +586,9 @@ fn resolve_downloaded_file(remote_filename: &str, cfg: &config::models::SlskdCon
         let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
         // slskd typically stores files under `{download_dir}/{parent_folder}/{file}` or `{download_dir}/{file}`
         if parts.len() >= 2 {
-            let two = dir.join(parts[parts.len() - 2]).join(parts[parts.len() - 1]);
+            let two = dir
+                .join(parts[parts.len() - 2])
+                .join(parts[parts.len() - 1]);
             if two.is_file() {
                 return Some(two);
             }
@@ -733,8 +743,7 @@ async fn fetch_settled_responses(
     let mut expected = ended
         .response_count
         .max(best.as_ref().map_or(0, |s| s.response_count));
-    let mut has_results =
-        found_something(&ended) || best.as_ref().is_some_and(found_something);
+    let mut has_results = found_something(&ended) || best.as_ref().is_some_and(found_something);
 
     let started = Instant::now();
     while best_count < expected
@@ -840,7 +849,9 @@ impl Provider for Slskd {
             .clone()
             .acquire_owned()
             .await
-            .map_err(|e| Error::Http("slskd".to_string(), format!("search semaphore closed: {e}")))?;
+            .map_err(|e| {
+                Error::Http("slskd".to_string(), format!("search semaphore closed: {e}"))
+            })?;
 
         let created = start_search_with_retry(&client, &base, &api_key, &req).await?;
         let search_id = created.id.clone();

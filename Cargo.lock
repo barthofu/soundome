@@ -588,6 +588,7 @@ version = "0.1.0"
 dependencies = [
  "config 0.15.7",
  "serde",
+ "serde_json",
  "tracing",
 ]
 

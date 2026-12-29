@@ -45,7 +45,10 @@ fn current_cookie(base_url: &str) -> Option<String> {
 }
 
 fn update_cookie(base_url: &str, headers: &reqwest::header::HeaderMap) {
-    if let Some(raw) = headers.get(reqwest::header::SET_COOKIE).and_then(|v| v.to_str().ok()) {
+    if let Some(raw) = headers
+        .get(reqwest::header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+    {
         if let Some(pair) = raw.split(';').next() {
             let trimmed = pair.trim();
             if !trimmed.is_empty() {
@@ -345,8 +348,7 @@ impl Deemix {
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
 
-            let queue_resp: QueueResponse =
-                Self::get_json(&client, &base, "/api/getQueue").await?;
+            let queue_resp: QueueResponse = Self::get_json(&client, &base, "/api/getQueue").await?;
             let Some(item) = queue_resp.queue.get(&uuid) else {
                 continue;
             };
@@ -584,7 +586,13 @@ fn score_track(track: &Track, candidate: &DeemixTrack) -> Option<i64> {
     let artist_sim = track
         .artists
         .iter()
-        .map(|a| string_similarity(&cand_artist, &a.name.to_lowercase(), SimilarityAlgorithm::Smart))
+        .map(|a| {
+            string_similarity(
+                &cand_artist,
+                &a.name.to_lowercase(),
+                SimilarityAlgorithm::Smart,
+            )
+        })
         .fold(0.0_f64, f64::max);
 
     if !track.artists.is_empty() && artist_sim < 0.45 && title_sim < 0.80 {
@@ -594,7 +602,10 @@ fn score_track(track: &Track, candidate: &DeemixTrack) -> Option<i64> {
     Some((title_sim * 100.0 + artist_sim * 80.0) as i64)
 }
 
-fn resolve_downloaded_file(remote_path: &str, cfg: &config::models::DeemixConfig) -> Option<PathBuf> {
+fn resolve_downloaded_file(
+    remote_path: &str,
+    cfg: &config::models::DeemixConfig,
+) -> Option<PathBuf> {
     let normalized = remote_path.replace('\\', "/");
 
     if let (Some(remote_prefix), Some(local_prefix)) = (
@@ -614,7 +625,9 @@ fn resolve_downloaded_file(remote_path: &str, cfg: &config::models::DeemixConfig
         let dir = Path::new(download_dir);
         let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
         if parts.len() >= 2 {
-            let two = dir.join(parts[parts.len() - 2]).join(parts[parts.len() - 1]);
+            let two = dir
+                .join(parts[parts.len() - 2])
+                .join(parts[parts.len() - 1]);
             if two.is_file() {
                 return Some(two);
             }
@@ -720,8 +733,8 @@ impl Provider for Deemix {
             return Err(Error::ProviderUnavailable("deemix".to_string()));
         }
 
-        let track_id = extract_deezer_track_id(url)
-            .ok_or_else(|| Error::InvalidUrl(url.to_string()))?;
+        let track_id =
+            extract_deezer_track_id(url).ok_or_else(|| Error::InvalidUrl(url.to_string()))?;
         let cfg = &Config::get().downloader.deemix;
         let base = Self::base_url()?;
         let client = Self::client()?;
@@ -772,8 +785,7 @@ impl Provider for Deemix {
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
 
-            let queue_resp: QueueResponse =
-                Self::get_json(&client, &base, "/api/getQueue").await?;
+            let queue_resp: QueueResponse = Self::get_json(&client, &base, "/api/getQueue").await?;
             let Some(item) = queue_resp.queue.get(&uuid) else {
                 continue;
             };
@@ -834,9 +846,15 @@ mod tests {
 
     #[test]
     fn validates_deezer_track_urls() {
-        assert!(Deemix::is_valid_url("https://www.deezer.com/track/12345678"));
-        assert!(Deemix::is_valid_url("https://www.deezer.com/fr/track/12345678?utm_source=x"));
-        assert!(!Deemix::is_valid_url("https://www.deezer.com/album/12345678"));
+        assert!(Deemix::is_valid_url(
+            "https://www.deezer.com/track/12345678"
+        ));
+        assert!(Deemix::is_valid_url(
+            "https://www.deezer.com/fr/track/12345678?utm_source=x"
+        ));
+        assert!(!Deemix::is_valid_url(
+            "https://www.deezer.com/album/12345678"
+        ));
         assert!(!Deemix::is_valid_url("https://open.spotify.com/track/abc"));
     }
 

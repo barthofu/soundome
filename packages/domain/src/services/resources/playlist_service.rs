@@ -149,7 +149,7 @@ impl PlaylistService {
         let tracks = self.playlist_repo.get_tracks(conn, playlist_id)?;
 
         let cfg = Config::get();
-        let output_dir = Self::resolve_m3u8_dir(cfg);
+        let output_dir = Self::resolve_m3u8_dir(&cfg);
 
         organizer::playlist_writer::write_m3u8(&playlist, &tracks, &output_dir)
     }

@@ -1392,3 +1392,47 @@ export async function getAiCleanupLog(limit = 50): Promise<AiCleanupLogDto[]> {
   return res.json();
 }
 
+// ── Dynamic App Settings ─────────────────────────────────────────────────────
+
+export type ConfigSource = 'env' | 'database' | 'file' | 'default';
+
+export interface AppSettingsResponseDto {
+  config: Record<string, unknown>;
+  sources: Record<string, ConfigSource>;
+  restart_required_keys: string[];
+  readonly_keys: string[];
+  secret_keys: string[];
+}
+
+export async function getAppSettings(): Promise<AppSettingsResponseDto> {
+  const res = await fetch(`${BASE}/settings`);
+  if (!res.ok) throw new Error(`Failed to fetch settings: ${res.statusText}`);
+  return res.json();
+}
+
+export async function updateAppSettings(
+  updates: Record<string, unknown>,
+): Promise<AppSettingsResponseDto> {
+  const res = await fetch(`${BASE}/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ updates }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+
+export async function resetAppSetting(key: string): Promise<AppSettingsResponseDto> {
+  const res = await fetch(`${BASE}/settings/${encodeURIComponent(key)}`, {
+    method: 'DELETE',
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message ?? res.statusText);
+  }
+  return res.json();
+}
+

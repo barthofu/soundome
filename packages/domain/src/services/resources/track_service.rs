@@ -192,7 +192,8 @@ impl TrackService {
         }
 
         if let Some(file_path) = track.file_path {
-            let staging_root = Path::new(&Config::get().general.temp_download_dir);
+            let cfg = Config::get();
+            let staging_root = Path::new(&cfg.general.temp_download_dir);
             if shared::utils::fs::path_is_within_root(&file_path, staging_root) {
                 match std::fs::remove_file(&file_path) {
                     Ok(()) => {}

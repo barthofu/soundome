@@ -356,7 +356,14 @@ pub async fn resolve_and_download(
             &source_ref
         };
 
-        match download(effective_source, &provider_ref, file_name, output_dir.clone()).await {
+        match download(
+            effective_source,
+            &provider_ref,
+            file_name,
+            output_dir.clone(),
+        )
+        .await
+        {
             Ok(path) => {
                 track
                     .references
@@ -480,8 +487,13 @@ pub async fn try_album_grab(
         }
         match platform {
             Platform::Soulseek if slskd::Slskd::is_configured() => {
-                match slskd::Slskd::grab_album(album_artist, album_title, expected_count, &staging_dir)
-                    .await
+                match slskd::Slskd::grab_album(
+                    album_artist,
+                    album_title,
+                    expected_count,
+                    &staging_dir,
+                )
+                .await
                 {
                     Ok(Some(files)) => {
                         return Ok(Some(AlbumGrabResult {

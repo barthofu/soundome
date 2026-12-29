@@ -272,15 +272,12 @@ impl Soundex {
             .iter()
             .find(|r| r.ref_type == ReferenceType::Source)
             .and_then(|r| r.external_url.as_deref())?;
-        let isrc = track
-            .references
-            .iter()
-            .find_map(|r| {
-                r.external_url
-                    .as_deref()
-                    .and_then(|u| u.strip_prefix(ISRC_PREFIX))
-                    .map(ToString::to_string)
-            });
+        let isrc = track.references.iter().find_map(|r| {
+            r.external_url
+                .as_deref()
+                .and_then(|u| u.strip_prefix(ISRC_PREFIX))
+                .map(ToString::to_string)
+        });
 
         let payload = TrackCreateSubmission {
             kind: "track_create",
@@ -379,7 +376,10 @@ fn convert_details_to_track(d: SoundexTrackDetails) -> Track {
     }
 
     // Ensure at least the Soundex ID is kept if no MusicBrainz ref was attached.
-    if !references.iter().any(|r| r.platform == Platform::MusicBrainz) {
+    if !references
+        .iter()
+        .any(|r| r.platform == Platform::MusicBrainz)
+    {
         references.push(Reference {
             id: None,
             ref_type: ReferenceType::Metadata,

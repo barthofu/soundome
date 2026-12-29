@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct Config {
     #[serde(default)]
@@ -110,7 +110,7 @@ impl Config {
 // General
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct GeneralConfig {
     #[serde(default = "GeneralConfig::default_base_library_dir")]
@@ -162,7 +162,7 @@ impl GeneralConfig {
 // Logs
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct LogsConfig {
     #[serde(default = "LogsConfig::default_level")]
@@ -190,7 +190,7 @@ impl LogsConfig {
 // Database
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct DatabaseConfig {
     #[serde(default = "DatabaseConfig::default_url")]
@@ -217,13 +217,13 @@ impl DatabaseConfig {
 // Providers
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[allow(unused)]
 pub struct ProvidersConfig {
     pub spotify: Option<SpotifyConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct SpotifyConfig {
     pub client_id: String,
@@ -234,7 +234,7 @@ pub struct SpotifyConfig {
 // AI
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct AiConfig {
     #[serde(default)]
@@ -275,7 +275,7 @@ impl AiConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct OpenRouterConfig {
     pub api_key: String,
@@ -285,7 +285,7 @@ pub struct OpenRouterConfig {
     pub timeout: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct OllamaConfig {
     /// Base URL of the Ollama instance, e.g. "http://192.168.1.10". Default: "http://localhost".
@@ -302,7 +302,7 @@ pub struct OllamaConfig {
 // Tagger
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct TaggerConfig {
     /// List of enabled metadata provider names, in priority order.
@@ -389,7 +389,7 @@ impl TaggerConfig {
 // Proxy
 // ===============================================================================
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct ProxyConfig {
     pub enabled: bool,
@@ -398,7 +398,7 @@ pub struct ProxyConfig {
     pub no_proxy: Option<Vec<String>>, // List of domains to exclude from proxy
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub enum ProxyStrategy {
     #[serde(rename = "round_robin")]
@@ -416,7 +416,7 @@ pub enum ProxyStrategy {
 // ===============================================================================
 
 /// Optional server binding overrides. When omitted, Rocket.toml values apply.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[allow(unused)]
 pub struct ServerConfig {
     /// IP address or hostname to bind. E.g. "0.0.0.0" or "127.0.0.1".
@@ -432,7 +432,7 @@ pub struct ServerConfig {
 // ===============================================================================
 
 /// Configuration for playlist-related features.
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[allow(unused)]
 pub struct PlaylistsConfig {
     /// Output root where `.m3u8` playlist files are grouped by platform and owner.
@@ -446,7 +446,7 @@ pub struct PlaylistsConfig {
 // ===============================================================================
 
 /// Configuration for downloader tools and audio quality/format options.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct DownloaderConfig {
     #[serde(default)]
@@ -652,7 +652,7 @@ impl DownloaderConfig {
 /// falls back to the `yt-dlp` binary on `PATH`.
 ///
 /// ENV: SOUNDOME__DOWNLOADER__YTDLP__BINARY_URL / SOUNDOME__DOWNLOADER__YTDLP__SHA256
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[allow(unused)]
 pub struct YtDlpConfig {
     /// URL to a static yt-dlp binary release asset (e.g. a `yt-dlp_musllinux`
@@ -668,7 +668,7 @@ pub struct YtDlpConfig {
 /// Configuration for the Soulseek (`slskd`) download provider.
 ///
 /// ENV: `SOUNDOME__DOWNLOADER__SLSKD__*`
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct SlskdConfig {
     #[serde(default)]
@@ -755,7 +755,7 @@ impl SlskdConfig {
 /// Configuration for the `deemix` (Deezer) download provider.
 ///
 /// ENV: `SOUNDOME__DOWNLOADER__DEEMIX__*`
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[allow(unused)]
 pub struct DeemixConfig {
     #[serde(default)]

@@ -61,10 +61,7 @@ impl Spotify {
                 .and_then(|r| r.external_id.as_deref());
 
             let icon = if let Some(id) = spotify_id {
-                webapi::get_artist(id)
-                    .await
-                    .ok()
-                    .and_then(|full| full.icon)
+                webapi::get_artist(id).await.ok().and_then(|full| full.icon)
             } else {
                 self.fetch_artist_icon(&artist.name).await
             };

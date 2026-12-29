@@ -528,6 +528,8 @@ pub trait SyncSettingsRepository: Send + Sync {
 pub trait AppSettingRepository: Send + Sync {
     fn get(&self, conn: &mut SqliteConnection, key: &str) -> SoundomeResult<Option<String>>;
     fn set(&self, conn: &mut SqliteConnection, key: &str, value: &str) -> SoundomeResult<()>;
+    fn list_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<(String, String)>>;
+    fn delete(&self, conn: &mut SqliteConnection, key: &str) -> SoundomeResult<()>;
 }
 
 // ================================================================================================

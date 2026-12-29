@@ -187,8 +187,7 @@ fn rocket() -> _ {
         Arc::new(repositories::sync_settings::DieselSyncSettingsRepository::new());
     let data_quality_repo =
         Arc::new(repositories::data_quality::DieselDataQualityRepository::new());
-    let app_setting_repo =
-        Arc::new(repositories::app_setting::DieselAppSettingRepository::new());
+    let app_setting_repo = Arc::new(repositories::app_setting::DieselAppSettingRepository::new());
 
     let repositories = Arc::new(RepositoryLayer {
         track: track_repo.clone(),
@@ -204,10 +203,28 @@ fn rocket() -> _ {
 
     let services = Arc::new(ServiceLayer::new(repositories));
 
-    // Hydrate runtime dynamic settings from SQLite `app_setting`.
+    // Hydrate dynamic configuration (`File -> Database -> Env`) and runtime settings from SQLite `app_setting`.
     {
         let db_url = Config::get().database.url.clone();
         let conn = &mut database::init_connection(&db_url);
+        match services.app_setting_repo.list_all(conn) {
+            Ok(entries) => {
+                if let Err(e) = Config::reload_from_db(&entries) {
+                    tracing::warn!(
+                        "Failed to reload config from app_setting, keeping static config: {e}"
+                    );
+                } else {
+                    shared::http::ProxyRotator::reload();
+                    tracing::info!(
+                        "Loaded {} dynamic setting(s) from SQLite app_setting",
+                        entries.len()
+                    );
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Failed to read app_setting table at boot: {e}");
+            }
+        }
         if let Ok(Some(val)) = services
             .app_setting_repo
             .get(conn, "downloader.prefer_spotify_audio")
@@ -541,6 +558,9 @@ fn rocket() -> _ {
                 routes::sync_settings::get_settings,
                 routes::sync_settings::update_settings,
                 routes::sync_settings::trigger_all,
+                routes::settings::get_app_settings,
+                routes::settings::update_app_settings,
+                routes::settings::reset_app_setting,
                 routes::tracks::get_all,
                 routes::tracks::merge,
                 routes::tracks::get,

@@ -1771,7 +1771,8 @@ impl DownloadService {
                                 );
                                 let contains = stem.contains(&track_lower);
                                 if sim >= 0.55 || contains {
-                                    let score = ((sim * 100.0) as i64) + if contains { 25 } else { 0 };
+                                    let score =
+                                        ((sim * 100.0) as i64) + if contains { 25 } else { 0 };
                                     Some((idx, p, score))
                                 } else {
                                     None
@@ -1972,12 +1973,14 @@ impl DownloadService {
                 Ok(staged_path) => {
                     candidate.file_path = Some(staged_path.clone());
                     let new_quality = candidate.audio_quality();
-                    let duration_ok = match (existing.duration, Track::probe_audio_duration(&staged_path)) {
-                        (Some(exp), Some(act)) => {
-                            (exp - act).abs() <= Config::get().downloader.quality.max_duration_diff_secs
-                        }
-                        _ => true,
-                    };
+                    let duration_ok =
+                        match (existing.duration, Track::probe_audio_duration(&staged_path)) {
+                            (Some(exp), Some(act)) => {
+                                (exp - act).abs()
+                                    <= Config::get().downloader.quality.max_duration_diff_secs
+                            }
+                            _ => true,
+                        };
 
                     let is_better = duration_ok
                         && new_quality.is_some_and(|nq| {
@@ -1991,7 +1994,8 @@ impl DownloadService {
                         });
 
                     if is_better {
-                        if let Err(e) = self.process_track_file(&mut candidate, &staged_path).await {
+                        if let Err(e) = self.process_track_file(&mut candidate, &staged_path).await
+                        {
                             tracing::warn!(
                                 "Quality upgrade tag/move failed for '{}': {}",
                                 existing.display(),
@@ -2026,7 +2030,9 @@ impl DownloadService {
             }
 
             if let Some(tid) = task_id {
-                let _ = self.task_service.update_progress(conn, tid, (idx + 1) as i32, total);
+                let _ = self
+                    .task_service
+                    .update_progress(conn, tid, (idx + 1) as i32, total);
             }
         }
 
@@ -2839,12 +2845,13 @@ impl DownloadService {
             self.download_track(&mut track).await
         };
         if downloader::spotify::is_auto_disabled_by_1649() {
-            if let Err(err) = self.app_setting_repo.set(
-                conn,
-                "downloader.prefer_spotify_audio",
-                "false",
-            ) {
-                tracing::warn!("Failed to persist auto-disable of direct Spotify audio in DB: {err}");
+            if let Err(err) =
+                self.app_setting_repo
+                    .set(conn, "downloader.prefer_spotify_audio", "false")
+            {
+                tracing::warn!(
+                    "Failed to persist auto-disable of direct Spotify audio in DB: {err}"
+                );
             }
         }
         let file_path_opt = match dl_result {
@@ -3702,11 +3709,7 @@ impl DownloadService {
     /// Best-effort: populate `icon` for any persisted artist on `track` (track or album
     /// artists) that currently lacks an icon but has a resolvable artist reference URL
     /// (e.g. Spotify artists created from track/playlist payloads where images are omitted).
-    async fn populate_missing_artist_icons(
-        &self,
-        conn: &mut SqliteConnection,
-        track: &mut Track,
-    ) {
+    async fn populate_missing_artist_icons(&self, conn: &mut SqliteConnection, track: &mut Track) {
         let mut seen = std::collections::HashSet::new();
         let mut candidates: Vec<(i32, Artist)> = Vec::new();
 

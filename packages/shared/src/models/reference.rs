@@ -37,10 +37,9 @@ impl Reference {
                     .map(|s| s.to_string())
             }),
             Platform::Deemix => Self::last_path_segment(url),
-            Platform::SoundCloud
-            | Platform::Bandcamp
-            | Platform::Soulseek
-            | Platform::Unknown => None,
+            Platform::SoundCloud | Platform::Bandcamp | Platform::Soulseek | Platform::Unknown => {
+                None
+            }
         };
         (platform, external_id)
     }

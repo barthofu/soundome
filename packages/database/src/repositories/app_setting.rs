@@ -30,10 +30,7 @@ impl AppSettingRepository for DieselAppSettingRepository {
 
     fn set(&self, conn: &mut SqliteConnection, key: &str, value: &str) -> SoundomeResult<()> {
         diesel::insert_into(app_setting::table)
-            .values((
-                app_setting::key.eq(key),
-                app_setting::value.eq(value),
-            ))
+            .values((app_setting::key.eq(key), app_setting::value.eq(value)))
             .on_conflict(app_setting::key)
             .do_update()
             .set((
@@ -45,5 +42,20 @@ impl AppSettingRepository for DieselAppSettingRepository {
             .execute(conn)
             .map(|_| ())
             .map_err(|e| Error::Database(format!("Failed to write app_setting '{key}': {e}")))
+    }
+
+    fn list_all(&self, conn: &mut SqliteConnection) -> SoundomeResult<Vec<(String, String)>> {
+        app_setting::table
+            .select((app_setting::key, app_setting::value))
+            .order(app_setting::key.asc())
+            .load::<(String, String)>(conn)
+            .map_err(|e| Error::Database(format!("Failed to list app_setting: {e}")))
+    }
+
+    fn delete(&self, conn: &mut SqliteConnection, key: &str) -> SoundomeResult<()> {
+        diesel::delete(app_setting::table.filter(app_setting::key.eq(key)))
+            .execute(conn)
+            .map(|_| ())
+            .map_err(|e| Error::Database(format!("Failed to delete app_setting '{key}': {e}")))
     }
 }

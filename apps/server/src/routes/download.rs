@@ -313,7 +313,13 @@ pub async fn trigger_quality_upgrade(
     executor: &rocket::State<Arc<TaskExecutor>>,
 ) -> Result<Json<serde_json::Value>, crate::utils::error::Error> {
     let force = body.map(|b| b.into_inner().force).unwrap_or(false);
-    if !config::Config::get().downloader.quality.auto_upgrade.enabled && !force {
+    if !config::Config::get()
+        .downloader
+        .quality
+        .auto_upgrade
+        .enabled
+        && !force
+    {
         return Ok(Json(serde_json::json!({
             "skipped": true,
             "reason": "auto_upgrade is disabled by default; enable downloader.quality.auto_upgrade.enabled or pass force=true",

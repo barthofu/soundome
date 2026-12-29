@@ -4,7 +4,7 @@ use config::{
     Config,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing;
 
@@ -16,7 +16,7 @@ pub static GLOBAL_PROXY_ROTATOR: OnceLock<ProxyRotator> = OnceLock::new();
 
 pub struct ProxyRotator {
     counter: AtomicUsize,
-    config: Option<ProxyConfig>,
+    config: RwLock<Option<ProxyConfig>>,
 }
 
 impl ProxyRotator {
@@ -29,10 +29,18 @@ impl ProxyRotator {
             .map_err(|_| Error::Config("Failed to set global proxy rotator".into()))
     }
 
+    pub fn reload() {
+        if let Some(rotator) = GLOBAL_PROXY_ROTATOR.get() {
+            if let Ok(mut guard) = rotator.config.write() {
+                *guard = Config::get().proxy.clone();
+            }
+        }
+    }
+
     pub fn new(config: Option<ProxyConfig>) -> Self {
         Self {
             counter: AtomicUsize::new(0),
-            config,
+            config: RwLock::new(config),
         }
     }
 
@@ -46,7 +54,8 @@ impl ProxyRotator {
 
     /// Selects the next proxy according to the configured strategy
     pub fn get_next_proxy(&self) -> Option<String> {
-        if let Some(config) = &self.config {
+        let guard = self.config.read().ok()?;
+        if let Some(config) = guard.as_ref() {
             if !config.enabled || config.urls.is_empty() {
                 return None;
             }
@@ -100,7 +109,10 @@ impl ProxyRotator {
 
     /// Checks if a domain should be excluded from proxy
     pub fn should_use_proxy(&self, domain: &str) -> bool {
-        if let Some(config) = &self.config {
+        let Ok(guard) = self.config.read() else {
+            return false;
+        };
+        if let Some(config) = guard.as_ref() {
             if !config.enabled {
                 return false;
             }
@@ -133,7 +145,8 @@ pub struct HttpClientBuilder;
 impl HttpClientBuilder {
     /// Creates a reqwest client with optional proxy configuration and rotation
     pub fn get_reqwest_client_builder() -> SoundomeResult<reqwest::ClientBuilder> {
-        let proxy_config = Config::get().proxy.as_ref();
+        let cfg = Config::get();
+        let proxy_config = cfg.proxy.as_ref();
 
         let proxy_url = proxy_config
             .filter(|cfg| cfg.enabled && !cfg.urls.is_empty())

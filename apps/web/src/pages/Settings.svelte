@@ -1,209 +1,511 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runNavigation } from '../lib/navigation-motion';
-  import { getStorageStats, getSyncSchedules, createSyncSchedule, updateSyncSchedule, deleteSyncSchedule, triggerSyncSchedule,
-    getSyncSettings, updateSyncSettings, triggerAllSyncSchedules,
-    getSoundcloudStatus, connectSoundcloud, disconnectSoundcloud,
-    getSpotifyAudioStatus, setSpotifyAudioEnabled, connectSpotifyAudio, completeSpotifyAudio, disconnectSpotifyAudio, downloadUrl } from '../lib/api';
-  import type { StorageStatsDto, SyncScheduleDto, SyncSettingsDto, SoundcloudStatusDto, SpotifyAudioStatusDto } from '../lib/api';
-  import { getLastfmStatus, setLastfmCredentials, lastfmLogin, lastfmComplete, disconnectLastfm, type LastfmStatusDto } from '../lib/api';
+  import {
+    getAppSettings,
+    updateAppSettings,
+    resetAppSetting,
+    getSoundcloudStatus,
+    connectSoundcloud,
+    disconnectSoundcloud,
+    getSpotifyAudioStatus,
+    setSpotifyAudioEnabled,
+    connectSpotifyAudio,
+    completeSpotifyAudio,
+    disconnectSpotifyAudio,
+    downloadUrl,
+    getLastfmStatus,
+    setLastfmCredentials,
+    lastfmLogin,
+    lastfmComplete,
+    disconnectLastfm,
+  } from '../lib/api';
+  import type {
+    AppSettingsResponseDto,
+    ConfigSource,
+    SoundcloudStatusDto,
+    SpotifyAudioStatusDto,
+    LastfmStatusDto,
+  } from '../lib/api';
   import { isScrobbleEnabled, setScrobbleEnabled, refreshStatus as refreshScrobbler } from '../lib/scrobbler';
 
   // ── Tab ────────────────────────────────────────────────────────────────────
-  type Tab = 'sync' | 'storage' | 'providers';
+  type Tab = 'connections' | 'general' | 'all';
 
   let {
-    initialTab = 'sync',
+    initialTab = 'connections',
   }: {
     initialTab?: Tab;
   } = $props();
 
   let activeTab: Tab = $state(initialTab);
 
-  // ── Storage ─────────────────────────────────────────────────────────────────
-  let stats: StorageStatsDto | null = $state(null);
-  let storageLoading = $state(true);
-  let storageError: string | null = $state(null);
-
-  async function loadStorage() {
-    storageLoading = true;
-    storageError = null;
-    try {
-      stats = await getStorageStats();
-    } catch (err: unknown) {
-      storageError = err instanceof Error ? err.message : String(err);
-    } finally {
-      storageLoading = false;
-    }
-  }
-
-  function formatBytes(bytes: number): string {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let size = bytes;
-    let unitIdx = 0;
-    while (size >= 1024 && unitIdx < units.length - 1) {
-      size /= 1024;
-      unitIdx += 1;
-    }
-    if (unitIdx === 0) return `${bytes} ${units[0]}`;
-    return `${size.toFixed(1)} ${units[unitIdx]}`;
-  }
-
-  // ── Sync: global cron settings ───────────────────────────────────────────────
-  let settings: SyncSettingsDto | null = $state(null);
-  let settingsLoading = $state(true);
-  let settingsError: string | null = $state(null);
-  let cronDraft = $state('0 0 3 * * *');
-  let enabledDraft = $state(true);
-  let savingSettings = $state(false);
-  let runningAll = $state(false);
-  let runAllMsg: string | null = $state(null);
-
-  async function loadSettings() {
-    settingsLoading = true;
-    settingsError = null;
-    try {
-      settings = await getSyncSettings();
-      cronDraft = settings.cron_expression;
-      enabledDraft = settings.enabled;
-    } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
-    } finally {
-      settingsLoading = false;
-    }
-  }
-
-  async function handleSaveSettings(e: SubmitEvent) {
-    e.preventDefault();
-    if (!cronDraft.trim()) return;
-    savingSettings = true;
-    settingsError = null;
-    try {
-      settings = await updateSyncSettings({
-        cron_expression: cronDraft.trim(),
-        enabled: enabledDraft,
-      });
-    } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
-    } finally {
-      savingSettings = false;
-    }
-  }
-
-  async function handleRunAll() {
-    runningAll = true;
-    runAllMsg = null;
-    settingsError = null;
-    try {
-      const res = await triggerAllSyncSchedules();
-      runAllMsg = `Started ${res.task_ids.length} sync task(s)`;
-      await loadSync();
-    } catch (e: unknown) {
-      settingsError = e instanceof Error ? e.message : String(e);
-    } finally {
-      runningAll = false;
-      setTimeout(() => (runAllMsg = null), 5000);
-    }
-  }
-
-  // ── Sync: subscriptions ──────────────────────────────────────────────────────
-  let schedules: SyncScheduleDto[] = $state([]);
-  let syncLoading = $state(true);
-  let syncError: string | null = $state(null);
-
-  // Create form
-  let newUrl = $state('');
-  let newLabel = $state('');
-  let creating = $state(false);
-  let createError: string | null = $state(null);
-
-  let triggeringId: number | null = $state(null);
-  let triggerMsg: string | null = $state(null);
-
-  async function loadSync() {
-    syncLoading = true;
-    syncError = null;
-    try {
-      schedules = await getSyncSchedules();
-    } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
-    } finally {
-      syncLoading = false;
-    }
-  }
-
-  async function handleCreate(e: SubmitEvent) {
-    e.preventDefault();
-    if (!newUrl.trim()) return;
-    creating = true;
-    createError = null;
-    try {
-      await createSyncSchedule({
-        url: newUrl.trim(),
-        label: newLabel.trim() || null,
-      });
-      newUrl = '';
-      newLabel = '';
-      await loadSync();
-    } catch (e: unknown) {
-      createError = e instanceof Error ? e.message : String(e);
-    } finally {
-      creating = false;
-    }
-  }
-
-  async function toggleEnabled(schedule: SyncScheduleDto) {
-    try {
-      const updated = await updateSyncSchedule(schedule.id, { enabled: !schedule.enabled });
-      schedules = schedules.map((s) => (s.id === schedule.id ? updated : s));
-    } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  async function handleDelete(id: number) {
-    if (!confirm('Remove this subscription from scheduled sync?')) return;
-    try {
-      await deleteSyncSchedule(id);
-      schedules = schedules.filter((s) => s.id !== id);
-    } catch (e: unknown) {
-      syncError = e instanceof Error ? e.message : String(e);
-    }
-  }
-
-  async function handleTrigger(id: number) {
-    triggeringId = id;
-    triggerMsg = null;
-    try {
-      const res = await triggerSyncSchedule(id);
-      triggerMsg = `Sync started (task #${res.task_id})`;
-      await loadSync();
-    } catch (e: unknown) {
-      triggerMsg = e instanceof Error ? e.message : String(e);
-    } finally {
-      triggeringId = null;
-      setTimeout(() => (triggerMsg = null), 5000);
-    }
-  }
-
-  function formatDate(dt: string | null): string {
-    if (!dt) return '—';
-    const d = new Date(dt.replace(' ', 'T'));
-    return d.toLocaleString();
-  }
-
-  onMount(async () => {
-    loadStorage();
-    loadSettings();
-    loadSync();
-    loadSoundcloud();
-    loadSpotifyAudio();
-    loadLastfm();
-  });
-
   function switchTab(tab: Tab) {
     if (tab === activeTab) return;
     void runNavigation(() => { activeTab = tab; });
+  }
+
+  // ── Config field definitions ───────────────────────────────────────────────
+  type FieldType = 'string' | 'number' | 'float' | 'boolean' | 'list' | 'select' | 'secret';
+
+  interface FieldDef {
+    key: string;
+    label: string;
+    type: FieldType;
+    description?: string;
+    placeholder?: string;
+    options?: { value: string | number; label: string }[];
+    nullable?: boolean;
+  }
+
+  interface SectionDef {
+    title: string;
+    description?: string;
+    fields: FieldDef[];
+  }
+
+  // Curated, high-signal settings most likely to be changed day-to-day.
+  const GENERAL_SECTIONS: SectionDef[] = [
+    {
+      title: 'Audio & Quality',
+      description: 'Format, provider priority, and quality rules applied to every download.',
+      fields: [
+        { key: 'downloader.audio_format', label: 'Audio format', type: 'string', description: '"best" keeps the best taggable native stream without re-encoding.' },
+        { key: 'downloader.provider_order', label: 'Provider order', type: 'list', description: 'Priority chain: slskd, deemix, spotify, youtube_music, youtube.' },
+        { key: 'downloader.prefer_original', label: 'Prefer SoundCloud originals', type: 'boolean', description: 'Download uploader-provided originals (often FLAC) when available.' },
+        { key: 'downloader.upgrade_existing', label: 'Upgrade existing tracks', type: 'boolean', description: 'Replace an existing library file when a higher quality source is found.' },
+        { key: 'downloader.quality.require_lossless', label: 'Require lossless', type: 'boolean', description: 'Send lossy downloads to manual validation.' },
+        { key: 'downloader.quality.minimum_bitrate_kbps', label: 'Minimum bitrate (kbps)', type: 'number', nullable: true, placeholder: 'None', description: 'Lossy downloads below this bitrate are routed to manual validation.' },
+        { key: 'downloader.quality.auto_upgrade.enabled', label: 'Background auto-upgrade', type: 'boolean', description: 'Periodically try to upgrade lossy library tracks to lossless.' },
+      ],
+    },
+    {
+      title: 'Metadata & Lyrics',
+      description: 'Enrichment sources, sidecar lyrics, and AI cleanup.',
+      fields: [
+        { key: 'tagger.metadata_providers', label: 'Metadata providers', type: 'list', description: 'Priority order: musicbrainz, bandcamp, spotify, soundex.' },
+        { key: 'tagger.fetch_lyrics', label: 'Fetch .lrc lyrics (LRCLIB)', type: 'boolean', description: 'Write synchronized .lrc sidecar files next to finalized tracks.' },
+        { key: 'ai.enabled', label: 'AI metadata cleanup', type: 'boolean', description: 'Clean noisy titles/artists (e.g. SoundCloud) with an LLM.' },
+        { key: 'ai.provider_order', label: 'AI provider order', type: 'list', description: 'openrouter, ollama.' },
+      ],
+    },
+    {
+      title: 'Proxy',
+      description: 'Optional HTTP/SOCKS proxy rotation for fetchers and downloads.',
+      fields: [
+        { key: 'proxy.enabled', label: 'Enable proxy rotation', type: 'boolean' },
+        {
+          key: 'proxy.strategy',
+          label: 'Rotation strategy',
+          type: 'select',
+          nullable: true,
+          options: [
+            { value: 'round_robin', label: 'Round robin' },
+            { value: 'random', label: 'Random' },
+            { value: 'sticky_per_hour', label: 'Sticky per hour' },
+            { value: 'first_available', label: 'First available' },
+          ],
+        },
+        { key: 'proxy.urls', label: 'Proxy URLs', type: 'list', description: 'Comma-separated proxy URLs.' },
+      ],
+    },
+  ];
+
+  const CONNECTION_SERVICE_SECTIONS: SectionDef[] = [
+    {
+      title: 'Soulseek (slskd)',
+      description: 'Self-hosted Soulseek daemon for lossless P2P audio downloads.',
+      fields: [
+        { key: 'downloader.slskd.enabled', label: 'Enable slskd', type: 'boolean' },
+        { key: 'downloader.slskd.url', label: 'slskd URL', type: 'string', nullable: true, placeholder: 'http://localhost:5030' },
+        { key: 'downloader.slskd.api_key', label: 'slskd API key', type: 'secret', nullable: true },
+        { key: 'downloader.slskd.prefer_lossless', label: 'Prefer lossless', type: 'boolean' },
+      ],
+    },
+    {
+      title: 'Deemix (Deezer)',
+      description: 'Self-hosted Deemix server for Deezer FLAC / MP3 downloads.',
+      fields: [
+        { key: 'downloader.deemix.enabled', label: 'Enable deemix', type: 'boolean' },
+        { key: 'downloader.deemix.url', label: 'deemix URL', type: 'string', nullable: true, placeholder: 'http://localhost:6595' },
+        { key: 'downloader.deemix.arl', label: 'Deezer ARL token', type: 'secret', nullable: true },
+        {
+          key: 'downloader.deemix.bitrate',
+          label: 'Target bitrate',
+          type: 'select',
+          options: [
+            { value: 9, label: 'FLAC (9)' },
+            { value: 3, label: 'MP3 320 (3)' },
+            { value: 1, label: 'MP3 128 (1)' },
+          ],
+        },
+      ],
+    },
+  ];
+
+  // Hints for known fields (select options, nullable, float, secret) used by "All settings"
+  // when rendering the raw Rust Config struct tree.
+  const FIELD_HINTS: Record<string, Partial<FieldDef>> = {
+    'logs.level': {
+      type: 'select',
+      options: [
+        { value: 'error', label: 'error' },
+        { value: 'warn', label: 'warn' },
+        { value: 'info', label: 'info' },
+        { value: 'debug', label: 'debug' },
+        { value: 'trace', label: 'trace' },
+      ],
+    },
+    'database.pool_size': { type: 'number', nullable: true },
+    'server.host': { type: 'string', nullable: true },
+    'server.port': { type: 'number', nullable: true },
+    'playlists.m3u8_dir': { type: 'string', nullable: true },
+    'providers.spotify.client_id': { type: 'string', nullable: true },
+    'providers.spotify.client_secret': { type: 'secret', nullable: true },
+    'ai.openrouter.api_key': { type: 'secret', nullable: true },
+    'ai.openrouter.model': { type: 'string', nullable: true },
+    'ai.openrouter.provider': { type: 'string', nullable: true },
+    'ai.openrouter.base_url': { type: 'string', nullable: true },
+    'ai.openrouter.timeout': { type: 'number', nullable: true },
+    'ai.ollama.host': { type: 'string', nullable: true },
+    'ai.ollama.port': { type: 'number', nullable: true },
+    'ai.ollama.model': { type: 'string', nullable: true },
+    'ai.ollama.timeout': { type: 'number', nullable: true },
+    'proxy.enabled': { type: 'boolean' },
+    'proxy.urls': { type: 'list' },
+    'proxy.strategy': {
+      type: 'select',
+      nullable: true,
+      options: [
+        { value: 'round_robin', label: 'round_robin' },
+        { value: 'random', label: 'random' },
+        { value: 'sticky_per_hour', label: 'sticky_per_hour' },
+        { value: 'first_available', label: 'first_available' },
+      ],
+    },
+    'proxy.no_proxy': { type: 'list', nullable: true },
+    'tagger.acoustid_api_key': { type: 'secret', nullable: true },
+    'tagger.soundex_url': { type: 'string', nullable: true },
+    'tagger.soundex_token': { type: 'secret', nullable: true },
+    'downloader.upgrade_bitrate_margin': { type: 'float' },
+    'downloader.prefer_spotify_audio': {
+      type: 'select',
+      nullable: true,
+      options: [
+        { value: 'true', label: 'true' },
+        { value: 'false', label: 'false' },
+      ],
+    },
+    'downloader.cookies_file': { type: 'string', nullable: true },
+    'downloader.youtube_cookies_file': { type: 'string', nullable: true },
+    'downloader.soundcloud_cookies_file': { type: 'string', nullable: true },
+    'downloader.ytdlp.binary_url': { type: 'string', nullable: true },
+    'downloader.ytdlp.sha256': { type: 'string', nullable: true },
+    'downloader.slskd.url': { type: 'string', nullable: true },
+    'downloader.slskd.api_key': { type: 'secret', nullable: true },
+    'downloader.slskd.download_dir': { type: 'string', nullable: true },
+    'downloader.slskd.remote_path_prefix': { type: 'string', nullable: true },
+    'downloader.slskd.local_path_prefix': { type: 'string', nullable: true },
+    'downloader.slskd.max_queue_length': { type: 'number', nullable: true },
+    'downloader.slskd.min_bitrate_kbps': { type: 'number', nullable: true },
+    'downloader.deemix.url': { type: 'string', nullable: true },
+    'downloader.deemix.arl': { type: 'secret', nullable: true },
+    'downloader.deemix.bitrate': {
+      type: 'select',
+      options: [
+        { value: 9, label: '9 (FLAC)' },
+        { value: 3, label: '3 (MP3 320)' },
+        { value: 1, label: '1 (MP3 128)' },
+      ],
+    },
+    'downloader.deemix.download_dir': { type: 'string', nullable: true },
+    'downloader.deemix.remote_path_prefix': { type: 'string', nullable: true },
+    'downloader.deemix.local_path_prefix': { type: 'string', nullable: true },
+    'downloader.quality.minimum_bitrate_kbps': { type: 'number', nullable: true },
+  };
+
+  // Skeletons for Option<Struct> fields so their sub-fields still appear in "All settings" when null.
+  const OPTIONAL_STRUCT_SKELETONS: Record<string, Record<string, unknown>> = {
+    'providers.spotify': { client_id: null, client_secret: null },
+    'ai.openrouter': { api_key: null, model: null, provider: null, base_url: null, timeout: null },
+    'ai.ollama': { host: null, port: null, model: null, timeout: null },
+    'proxy': { enabled: false, urls: [], strategy: null, no_proxy: null },
+  };
+
+  // Top-level Rust struct order matching `packages/config/src/models.rs::Config`.
+  const RUST_STRUCT_ORDER = [
+    'general',
+    'logs',
+    'database',
+    'providers',
+    'ai',
+    'proxy',
+    'tagger',
+    'server',
+    'playlists',
+    'downloader',
+  ];
+
+  interface RawEntry {
+    key: string;
+    field: FieldDef;
+  }
+
+  interface RawGroup {
+    structName: string;
+    entries: RawEntry[];
+  }
+
+  let appSettings: AppSettingsResponseDto | null = $state(null);
+  let cfgLoading = $state(true);
+  let cfgSaving = $state(false);
+  let cfgError: string | null = $state(null);
+  let cfgSuccess: string | null = $state(null);
+  let drafts: Record<string, unknown> = $state({});
+  let allFilter = $state('');
+
+  function getNested(obj: unknown, dottedKey: string): unknown {
+    let cur = obj;
+    for (const part of dottedKey.split('.')) {
+      if (cur == null || typeof cur !== 'object') return undefined;
+      cur = (cur as Record<string, unknown>)[part];
+    }
+    return cur;
+  }
+
+  function inferFieldDef(key: string, val: unknown, secretKeys: string[]): FieldDef {
+    const hint = FIELD_HINTS[key] ?? {};
+    let type: FieldType = hint.type ?? 'string';
+    if (!hint.type) {
+      if (secretKeys.includes(key)) type = 'secret';
+      else if (typeof val === 'boolean') type = 'boolean';
+      else if (Array.isArray(val)) type = 'list';
+      else if (typeof val === 'number') type = Number.isInteger(val) ? 'number' : 'float';
+      else type = 'string';
+    }
+    return {
+      key,
+      label: key.split('.').slice(1).join('.'),
+      type,
+      nullable: hint.nullable ?? (val === null),
+      options: hint.options,
+    };
+  }
+
+  function flattenStruct(
+    obj: Record<string, unknown>,
+    prefix: string,
+    secretKeys: string[],
+    out: RawEntry[],
+  ) {
+    for (const [k, rawVal] of Object.entries(obj)) {
+      const fullKey = prefix ? `${prefix}.${k}` : k;
+      const val = rawVal === null && OPTIONAL_STRUCT_SKELETONS[fullKey]
+        ? OPTIONAL_STRUCT_SKELETONS[fullKey]
+        : rawVal;
+
+      if (val !== null && typeof val === 'object' && !Array.isArray(val)) {
+        flattenStruct(val as Record<string, unknown>, fullKey, secretKeys, out);
+      } else {
+        out.push({ key: fullKey, field: inferFieldDef(fullKey, val, secretKeys) });
+      }
+    }
+  }
+
+  const allStructGroups: RawGroup[] = $derived.by(() => {
+    if (!appSettings) return [];
+    const cfg = appSettings.config;
+    const keys = [
+      ...RUST_STRUCT_ORDER.filter((k) => k in cfg),
+      ...Object.keys(cfg).filter((k) => !RUST_STRUCT_ORDER.includes(k)),
+    ];
+    return keys.map((topKey) => {
+      const rawVal = cfg[topKey];
+      const obj = (rawVal === null && OPTIONAL_STRUCT_SKELETONS[topKey]
+        ? OPTIONAL_STRUCT_SKELETONS[topKey]
+        : rawVal) as Record<string, unknown>;
+      const entries: RawEntry[] = [];
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        flattenStruct(obj, topKey, appSettings!.secret_keys, entries);
+      }
+      return { structName: topKey, entries };
+    });
+  });
+
+  const filteredStructGroups: RawGroup[] = $derived.by(() => {
+    const q = allFilter.trim().toLowerCase();
+    if (!q) return allStructGroups;
+    return allStructGroups
+      .map((g) => ({
+        structName: g.structName,
+        entries: g.entries.filter((e) => e.key.toLowerCase().includes(q)),
+      }))
+      .filter((g) => g.entries.length > 0);
+  });
+
+  const allFieldDefs: Record<string, FieldDef> = $derived.by(() => {
+    const map: Record<string, FieldDef> = {};
+    for (const g of allStructGroups) {
+      for (const e of g.entries) {
+        map[e.key] = e.field;
+      }
+    }
+    for (const sec of [...GENERAL_SECTIONS, ...CONNECTION_SERVICE_SECTIONS]) {
+      for (const f of sec.fields) {
+        map[f.key] = f;
+      }
+    }
+    return map;
+  });
+
+  function formatDraftValue(val: unknown, def: FieldDef): unknown {
+    if (def.type === 'boolean') return Boolean(val);
+    if (def.type === 'list') return Array.isArray(val) ? val.join(', ') : '';
+    if (def.type === 'select') return val == null ? '' : String(val);
+    if (val == null) return '';
+    return String(val);
+  }
+
+  function syncDrafts(res: AppSettingsResponseDto) {
+    const next: Record<string, unknown> = {};
+    // Populate from full Rust struct tree first, then curated overrides
+    const tempGroups: RawEntry[] = [];
+    for (const topKey of Object.keys(res.config)) {
+      const rawVal = res.config[topKey];
+      const obj = (rawVal === null && OPTIONAL_STRUCT_SKELETONS[topKey]
+        ? OPTIONAL_STRUCT_SKELETONS[topKey]
+        : rawVal) as Record<string, unknown>;
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        flattenStruct(obj, topKey, res.secret_keys, tempGroups);
+      }
+    }
+    for (const e of tempGroups) {
+      next[e.key] = formatDraftValue(getNested(res.config, e.key), e.field);
+    }
+    for (const sec of [...GENERAL_SECTIONS, ...CONNECTION_SERVICE_SECTIONS]) {
+      for (const f of sec.fields) {
+        next[f.key] = formatDraftValue(getNested(res.config, f.key), f);
+      }
+    }
+    drafts = next;
+  }
+
+  async function loadAppSettings() {
+    cfgLoading = true;
+    cfgError = null;
+    try {
+      const res = await getAppSettings();
+      appSettings = res;
+      syncDrafts(res);
+    } catch (e: unknown) {
+      cfgError = e instanceof Error ? e.message : String(e);
+    } finally {
+      cfgLoading = false;
+    }
+  }
+
+  function parseFieldValue(raw: unknown, def: FieldDef): unknown {
+    if (def.type === 'boolean') return Boolean(raw);
+    if (def.type === 'list') {
+      const str = String(raw ?? '').trim();
+      if (!str) return def.nullable ? null : [];
+      return str.split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    if (def.type === 'number' || def.type === 'float') {
+      const str = String(raw ?? '').trim();
+      if (!str) return def.nullable ? null : 0;
+      const n = def.type === 'number' ? parseInt(str, 10) : parseFloat(str);
+      if (Number.isNaN(n)) throw new Error(`Invalid number for ${def.key}`);
+      return n;
+    }
+    if (def.type === 'select') {
+      const str = String(raw ?? '').trim();
+      if (!str) return def.nullable ? null : '';
+      if (str === 'true') return true;
+      if (str === 'false') return false;
+      const opt = def.options?.find((o) => String(o.value) === str);
+      return opt ? opt.value : str;
+    }
+    const str = String(raw ?? '');
+    if (str.trim() === '' && def.nullable) return null;
+    return str;
+  }
+
+  const dirtyKeys = $derived.by(() => {
+    if (!appSettings) return [] as string[];
+    const keys: string[] = [];
+    for (const [key, def] of Object.entries(allFieldDefs)) {
+      const orig = formatDraftValue(getNested(appSettings.config, key), def);
+      if (drafts[key] !== orig) {
+        keys.push(key);
+      }
+    }
+    return keys;
+  });
+
+  async function handleSaveConfig(e: SubmitEvent) {
+    e.preventDefault();
+    if (!appSettings || cfgSaving || dirtyKeys.length === 0) return;
+    cfgSaving = true;
+    cfgError = null;
+    cfgSuccess = null;
+    try {
+      const updates: Record<string, unknown> = {};
+      for (const key of dirtyKeys) {
+        const def = allFieldDefs[key];
+        if (def) {
+          updates[key] = parseFieldValue(drafts[key], def);
+        }
+      }
+      const res = await updateAppSettings(updates);
+      appSettings = res;
+      syncDrafts(res);
+      cfgSuccess = `Saved ${Object.keys(updates).length} setting(s) and reloaded live configuration.`;
+      setTimeout(() => (cfgSuccess = null), 5000);
+    } catch (err: unknown) {
+      cfgError = err instanceof Error ? err.message : String(err);
+    } finally {
+      cfgSaving = false;
+    }
+  }
+
+  function handleDiscardConfig() {
+    if (appSettings) {
+      syncDrafts(appSettings);
+      cfgError = null;
+    }
+  }
+
+  async function handleResetKey(key: string) {
+    if (cfgSaving) return;
+    cfgSaving = true;
+    cfgError = null;
+    cfgSuccess = null;
+    try {
+      const res = await resetAppSetting(key);
+      appSettings = res;
+      syncDrafts(res);
+      cfgSuccess = `Reset '${key}' to config.toml / default.`;
+      setTimeout(() => (cfgSuccess = null), 4000);
+    } catch (err: unknown) {
+      cfgError = err instanceof Error ? err.message : String(err);
+    } finally {
+      cfgSaving = false;
+    }
+  }
+
+  function sourceOf(key: string): ConfigSource {
+    return appSettings?.sources[key] ?? 'default';
+  }
+
+  function isReadonly(key: string): boolean {
+    if (!appSettings) return false;
+    if (appSettings.readonly_keys.includes(key)) return true;
+    return sourceOf(key) === 'env';
+  }
+
+  function needsRestart(key: string): boolean {
+    return appSettings?.restart_required_keys.includes(key) ?? false;
   }
 
   // ── SoundCloud ───────────────────────────────────────────────────────────────
@@ -258,8 +560,6 @@
     }
   }
 
-  // SoundCloud's own likes URL. The backend recognises it and routes it
-  // through the normal playlist sync, so this reuses the download endpoint.
   const SOUNDCLOUD_LIKES_URL = 'https://soundcloud.com/you/likes';
 
   async function handleSyncLikes() {
@@ -418,7 +718,6 @@
     try {
       lfmStatus = await getLastfmStatus();
       if (!lfmStatus.connected) {
-        // Restore a pending authorization so a reload doesn't lose the finish step.
         try {
           const raw = localStorage.getItem(LFM_PENDING);
           if (raw) {
@@ -501,292 +800,234 @@
     }
   }
 
-  const headerMeta = $derived.by(() => {
-    const parts: string[] = [];
-    if (!syncLoading) parts.push(`${schedules.length} ${schedules.length === 1 ? 'schedule' : 'schedules'}`);
-    if (!scLoading && !spaLoading && !lfmLoading) {
-      const connected = [scStatus, spaStatus, lfmStatus].filter((st) => st?.connected).length;
-      parts.push(`${connected}/3 accounts connected`);
-    }
-    if (stats) parts.push(stats.total_formatted);
-    return parts.join(' · ');
-  });
-
   function toggleScrobble() {
     scrobbleOn = !scrobbleOn;
     setScrobbleEnabled(scrobbleOn);
   }
+
+  const headerMeta = $derived.by(() => {
+    const parts: string[] = [];
+    if (appSettings) {
+      const dbCount = Object.values(appSettings.sources).filter((s) => s === 'database').length;
+      parts.push(`${dbCount} DB override${dbCount === 1 ? '' : 's'}`);
+    }
+    if (!scLoading && !spaLoading && !lfmLoading) {
+      const connected = [scStatus, spaStatus, lfmStatus].filter((st) => st?.connected).length;
+      parts.push(`${connected}/3 accounts connected`);
+    }
+    return parts.join(' · ');
+  });
+
+  onMount(() => {
+    loadAppSettings();
+    loadSoundcloud();
+    loadSpotifyAudio();
+    loadLastfm();
+  });
 </script>
 
-<div class="tools-page">
+{#snippet fieldRow(field: FieldDef, showKeyAsLabel: boolean)}
+  {@const src = sourceOf(field.key)}
+  {@const locked = isReadonly(field.key)}
+  <div class="cfg-row">
+    <div class="cfg-meta">
+      <label class="cfg-label" class:mono={showKeyAsLabel} for={`cfg-${field.key}`}>
+        {showKeyAsLabel ? field.key : field.label}
+      </label>
+      <div class="cfg-badges">
+        <span class="tag" class:tag-db={src === 'database'} class:tag-env={src === 'env'} class:tag-file={src === 'file'}>
+          {src}
+        </span>
+        {#if needsRestart(field.key)}
+          <span class="tag tag-warn">restart</span>
+        {/if}
+      </div>
+      {#if !showKeyAsLabel}
+        <span class="cfg-key mono">{field.key}</span>
+      {/if}
+      {#if field.description}
+        <span class="cfg-desc">{field.description}</span>
+      {/if}
+      {#if src === 'env'}
+        <span class="cfg-env-note">Locked by environment variable</span>
+      {/if}
+    </div>
+
+    <div class="cfg-control">
+      {#if field.type === 'boolean'}
+        <label class="scrobble-toggle">
+          <input
+            id={`cfg-${field.key}`}
+            type="checkbox"
+            checked={Boolean(drafts[field.key])}
+            disabled={locked || cfgSaving}
+            onchange={(e) => { drafts[field.key] = (e.currentTarget as HTMLInputElement).checked; }}
+          />
+          <span>{drafts[field.key] ? 'Enabled' : 'Disabled'}</span>
+        </label>
+      {:else if field.type === 'select'}
+        <select
+          id={`cfg-${field.key}`}
+          class="input"
+          value={String(drafts[field.key] ?? '')}
+          disabled={locked || cfgSaving}
+          onchange={(e) => { drafts[field.key] = (e.currentTarget as HTMLSelectElement).value; }}
+        >
+          {#if field.nullable}
+            <option value="">— Default / None —</option>
+          {/if}
+          {#each field.options ?? [] as opt}
+            <option value={String(opt.value)}>{opt.label}</option>
+          {/each}
+        </select>
+      {:else}
+        <input
+          id={`cfg-${field.key}`}
+          class="input"
+          class:mono={field.type === 'number' || field.type === 'float' || field.type === 'list' || field.type === 'secret'}
+          type={field.type === 'secret' ? 'password' : 'text'}
+          placeholder={field.placeholder ?? ''}
+          value={String(drafts[field.key] ?? '')}
+          disabled={locked || cfgSaving}
+          autocomplete="off"
+          spellcheck="false"
+          oninput={(e) => { drafts[field.key] = (e.currentTarget as HTMLInputElement).value; }}
+        />
+      {/if}
+
+      {#if src === 'database' && !locked}
+        <button
+          type="button"
+          class="btn-ghost btn-sm"
+          title="Remove SQLite override and revert to config.toml / default"
+          disabled={cfgSaving}
+          onclick={() => handleResetKey(field.key)}
+        >
+          Reset
+        </button>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+<div class="settings-page">
   <header class="page-header">
     <h1>Settings</h1>
     {#if headerMeta}<p class="header-meta mono">{headerMeta}</p>{/if}
     <p class="lede">
-      Connect external accounts, schedule automatic playlist syncs, and keep an eye on how your
-      library uses disk.
+      Precedence: <span class="mono">Env &gt; Database &gt; config.toml &gt; Defaults</span>.
     </p>
   </header>
 
   <div class="tabs" role="tablist">
-    <button class="tab" class:active={activeTab === 'sync'} onclick={() => switchTab('sync')}>
-      <i class="pxi pxi-refresh" aria-hidden="true"></i>Sync
+    <button class="tab" class:active={activeTab === 'connections'} onclick={() => switchTab('connections')}>
+      <i class="pxi pxi-plug" aria-hidden="true"></i>Connections
     </button>
-    <button class="tab" class:active={activeTab === 'providers'} onclick={() => switchTab('providers')}>
-      <i class="pxi pxi-plug" aria-hidden="true"></i>Providers
+    <button class="tab" class:active={activeTab === 'general'} onclick={() => switchTab('general')}>
+      <i class="pxi pxi-sliders-vertical" aria-hidden="true"></i>General
     </button>
-    <button class="tab" class:active={activeTab === 'storage'} onclick={() => switchTab('storage')}>
-      <i class="pxi pxi-database" aria-hidden="true"></i>Storage
+    <button class="tab" class:active={activeTab === 'all'} onclick={() => switchTab('all')}>
+      <i class="pxi pxi-gear" aria-hidden="true"></i>All settings
     </button>
   </div>
 
-  <!-- ── Storage tab ─────────────────────────────────────────────────────────── -->
-  {#if activeTab === 'storage'}
+  <!-- ── General (curated) or All settings (Rust structs) ───────────────────── -->
+  {#if activeTab === 'general' || activeTab === 'all'}
     <section class="tab-content narrow">
-      <div class="section-head">
-        <h2>Library storage</h2>
-        <div class="section-actions">
-          <button class="btn-ghost btn-sm" onclick={loadStorage} disabled={storageLoading}>
-            {#if storageLoading}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>{:else}<i class="pxi pxi-refresh" aria-hidden="true"></i>{/if}Refresh
-          </button>
-        </div>
-      </div>
-
-      {#if storageError}
+      {#if cfgError}
         <div class="callout callout-error" role="alert">
           <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-          <div class="callout-body"><strong>Couldn't load storage statistics.</strong><span>{storageError}</span></div>
+          <div class="callout-body"><span>{cfgError}</span></div>
+        </div>
+      {/if}
+      {#if cfgSuccess}
+        <div class="callout callout-success" role="status">
+          <i class="pxi pxi-check" aria-hidden="true"></i>
+          <div class="callout-body"><span>{cfgSuccess}</span></div>
         </div>
       {/if}
 
-      {#if storageLoading}
-        <ul class="artists-list" aria-hidden="true">
-          {#each { length: 5 } as _}
-            <li class="artist-row skeleton">
-              <span class="sk sk-name"></span>
-              <span class="sk sk-bar"></span>
-              <span class="sk sk-meta"></span>
-            </li>
-          {/each}
-        </ul>
-      {:else if stats}
-        <dl class="storage-summary">
-          <div class="summary-item">
-            <dt>Library size</dt>
-            <dd class="summary-value mono">{stats.total_formatted}</dd>
-          </div>
-          <div class="summary-item">
-            <dt>Total bytes</dt>
-            <dd class="mono">{stats.total_bytes.toLocaleString()}</dd>
-          </div>
-          <div class="summary-item">
-            <dt>Artists</dt>
-            <dd class="mono">{stats.artists.length}</dd>
-          </div>
-        </dl>
+      {#if cfgLoading}
+        <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading configuration…</p>
+      {:else if appSettings}
+        <form class="cfg-form" onsubmit={handleSaveConfig}>
+          {#if dirtyKeys.length > 0}
+            <div class="save-bar">
+              <span class="save-bar-text mono">{dirtyKeys.length} unsaved change{dirtyKeys.length === 1 ? '' : 's'}</span>
+              <div class="save-bar-actions">
+                <button type="button" class="btn-ghost btn-sm" disabled={cfgSaving} onclick={handleDiscardConfig}>Discard</button>
+                <button type="submit" class="btn-accent btn-sm" disabled={cfgSaving}>
+                  {#if cfgSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save changes{/if}
+                </button>
+              </div>
+            </div>
+          {/if}
 
-        {#if stats.artists.length === 0}
-          <div class="empty">
-            <i class="pxi pxi-database" aria-hidden="true"></i>
-            <p class="empty-title">No storage data yet</p>
-            <p class="empty-hint">Download some tracks and their footprint will show up here.</p>
-          </div>
-        {:else}
-          <ul class="artists-list">
-            {#each stats.artists as artist (artist.id)}
-              <li class="artist-row">
-                <span class="artist-name">{artist.name}</span>
-                <div class="bar-track" title="{artist.name}: {artist.percent.toFixed(1)}% ({formatBytes(artist.bytes)})">
-                  <div class="bar-fill" style="transform: scaleX({Math.max(artist.percent, 2) / 100})"></div>
+          {#if activeTab === 'general'}
+            {#each GENERAL_SECTIONS as section}
+              <div class="provider-panel">
+                <div class="provider-head">
+                  <h2 class="provider-name">{section.title}</h2>
                 </div>
-                <span class="artist-meta mono">
-                  <span class="meta-pct">{artist.percent.toFixed(1)}%</span>
-                  <span class="meta-size">{formatBytes(artist.bytes)}</span>
-                </span>
-              </li>
+                {#if section.description}
+                  <p class="provider-note">{section.description}</p>
+                {/if}
+                <div class="cfg-fields">
+                  {#each section.fields as field (field.key)}
+                    {@render fieldRow(field, false)}
+                  {/each}
+                </div>
+              </div>
             {/each}
-          </ul>
-        {/if}
-      {/if}
-    </section>
-  {/if}
+          {:else}
+            <div class="filter-bar">
+              <input
+                class="input mono"
+                type="search"
+                placeholder="Filter by key (e.g. slskd, quality, proxy, tagger…)"
+                bind:value={allFilter}
+              />
+            </div>
 
-  <!-- ── Sync tab ────────────────────────────────────────────────────────────── -->
-  {#if activeTab === 'sync'}
-    <section class="tab-content narrow">
-      <p class="lede">
-        Everything below is synchronized in a single pass on the global schedule configured here.
-        Subscribe artists and playlists from their own pages for the quickest path — or add a link manually below.
-      </p>
+            {#each filteredStructGroups as group (group.structName)}
+              <div class="provider-panel">
+                <div class="provider-head">
+                  <h2 class="provider-name mono">Config.{group.structName}</h2>
+                  <span class="tag">{group.entries.length}</span>
+                </div>
+                <div class="cfg-fields">
+                  {#each group.entries as entry (entry.key)}
+                    {@render fieldRow(entry.field, true)}
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          {/if}
 
-      <div class="section-head">
-        <h2>Global schedule</h2>
-        {#if settings}
-          <div class="section-actions">
-            <button class="btn-ghost btn-sm" disabled={runningAll} onclick={handleRunAll}>
-              {#if runningAll}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Running…{:else}<i class="pxi pxi-play" aria-hidden="true"></i>Run now{/if}
-            </button>
-          </div>
-        {/if}
-      </div>
-
-      {#if settingsError}
-        <div class="callout callout-error" role="alert">
-          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-          <div class="callout-body"><span>{settingsError}</span></div>
-        </div>
-      {/if}
-      {#if runAllMsg}
-        <div class="callout callout-info" role="status">
-          <i class="pxi pxi-refresh" aria-hidden="true"></i>
-          <div class="callout-body"><span>{runAllMsg}</span></div>
-        </div>
-      {/if}
-
-      {#if settingsLoading}
-        <p class="status"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i> Loading…</p>
-      {:else if settings}
-        <form class="create-panel" onsubmit={handleSaveSettings}>
-          <div class="create-row">
-            <input
-              class="input mono"
-              type="text"
-              placeholder="Cron expression (6 fields incl. seconds, e.g. '0 0 3 * * *' for daily at 3am)"
-              bind:value={cronDraft}
-              disabled={savingSettings}
-              required
-            />
-            <label class="enabled-toggle">
-              <input type="checkbox" bind:checked={enabledDraft} disabled={savingSettings} />
-              Enabled
-            </label>
-            <button type="submit" class="btn-accent" disabled={savingSettings || !cronDraft.trim()}>
-              {#if savingSettings}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save{/if}
-            </button>
-          </div>
-          <dl class="schedule-data">
-            <div><dt>Last run</dt><dd class="mono">{formatDate(settings.last_run)}</dd></div>
-            <div><dt>Next run</dt><dd class="mono">{formatDate(settings.next_run)}</dd></div>
-          </dl>
+          {#if dirtyKeys.length > 0}
+            <div class="save-bar">
+              <span class="save-bar-text mono">{dirtyKeys.length} unsaved change{dirtyKeys.length === 1 ? '' : 's'}</span>
+              <div class="save-bar-actions">
+                <button type="button" class="btn-ghost btn-sm" disabled={cfgSaving} onclick={handleDiscardConfig}>Discard</button>
+                <button type="submit" class="btn-accent btn-sm" disabled={cfgSaving}>
+                  {#if cfgSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save changes{/if}
+                </button>
+              </div>
+            </div>
+          {/if}
         </form>
       {/if}
-
-      <div class="section-head">
-        <h2>Add a link manually</h2>
-      </div>
-      <form class="create-panel" onsubmit={handleCreate}>
-        <div class="field">
-          <i class="pxi pxi-download field-icon" aria-hidden="true"></i>
-          <input
-            class="field-input"
-            type="url"
-            placeholder="Artist or playlist URL (Spotify, SoundCloud, YouTube…)"
-            bind:value={newUrl}
-            disabled={creating}
-            required
-          />
-        </div>
-        <div class="create-row">
-          <input
-            class="input"
-            type="text"
-            placeholder="Label (optional)"
-            bind:value={newLabel}
-            disabled={creating}
-          />
-          <button type="submit" class="btn-accent" disabled={creating || !newUrl.trim()}>
-            {#if creating}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Adding{:else}<i class="pxi pxi-calendar" aria-hidden="true"></i>Add{/if}
-          </button>
-        </div>
-
-        {#if createError}
-          <p class="field-error">{createError}</p>
-        {/if}
-      </form>
-
-      {#if triggerMsg}
-        <div class="callout callout-info" role="status">
-          <i class="pxi pxi-refresh" aria-hidden="true"></i>
-          <div class="callout-body"><span>{triggerMsg}</span></div>
-        </div>
-      {/if}
-      {#if syncError}
-        <div class="callout callout-error" role="alert">
-          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
-          <div class="callout-body"><span>{syncError}</span></div>
-        </div>
-      {/if}
-
-      <div class="section-head">
-        <h2>Subscriptions{#if !syncLoading}<span class="h-count mono">{schedules.length}</span>{/if}</h2>
-      </div>
-
-      {#if syncLoading}
-        <ul class="schedule-list" aria-hidden="true">
-          {#each { length: 3 } as _}
-            <li class="schedule-row skeleton">
-              <span class="sk sk-name"></span>
-              <span class="sk sk-sub"></span>
-            </li>
-          {/each}
-        </ul>
-      {:else if schedules.length === 0}
-        <div class="empty">
-          <i class="pxi pxi-calendar" aria-hidden="true"></i>
-          <p class="empty-title">No subscriptions yet</p>
-          <p class="empty-hint">Subscribe an artist or playlist from its page, or add a link above.</p>
-        </div>
-      {:else}
-        <ul class="schedule-list">
-          {#each schedules as schedule (schedule.id)}
-            <li class="schedule-row" class:paused={!schedule.enabled}>
-              <div class="schedule-top">
-                <div class="schedule-info">
-                  <span class="schedule-label">
-                    <span class="tag">{schedule.entity_type}</span>
-                    {schedule.label ?? schedule.url ?? schedule.playlist_url}
-                  </span>
-                  {#if schedule.label}
-                    <span class="schedule-url mono">{schedule.url ?? schedule.playlist_url}</span>
-                  {/if}
-                </div>
-                <span class="tag" class:tag-success={schedule.enabled}>
-                  {schedule.enabled ? 'Active' : 'Paused'}
-                </span>
-              </div>
-              <dl class="schedule-data">
-                <div><dt>Last run</dt><dd class="mono">{formatDate(schedule.last_run)}</dd></div>
-              </dl>
-              <div class="schedule-actions">
-                <button class="btn-ghost btn-sm" onclick={() => toggleEnabled(schedule)}>
-                  {#if schedule.enabled}<i class="pxi pxi-pause" aria-hidden="true"></i>Pause{:else}<i class="pxi pxi-play" aria-hidden="true"></i>Resume{/if}
-                </button>
-                <button class="btn-accent btn-sm" disabled={triggeringId === schedule.id} onclick={() => handleTrigger(schedule.id)}>
-                  {#if triggeringId === schedule.id}
-                    <i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Syncing
-                  {:else}
-                    <i class="pxi pxi-refresh" aria-hidden="true"></i>Sync now
-                  {/if}
-                </button>
-                <button class="btn-danger btn-sm" onclick={() => handleDelete(schedule.id)}>
-                  <i class="pxi pxi-trash" aria-hidden="true"></i>Remove
-                </button>
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {/if}
     </section>
   {/if}
 
-  <!-- ── Providers tab ───────────────────────────────────────────────────────── -->
-  {#if activeTab === 'providers'}
+  <!-- ── Connections tab ─────────────────────────────────────────────────────── -->
+  {#if activeTab === 'connections'}
     <section class="tab-content narrow">
       <div class="section-head">
-        <h2>Connected accounts</h2>
+        <h2>Streaming &amp; scrobbling accounts</h2>
       </div>
       <p class="lede">
-        Connect external accounts so downloads and metadata can use your own access.
+        Connect personal accounts so downloads, liked-songs sync, and scrobbling can use your own access.
       </p>
 
       <div class="provider-panel">
@@ -1050,12 +1291,78 @@
           </p>
         {/if}
       </div>
+
+      <div class="section-head">
+        <h2>Download services</h2>
+      </div>
+      <p class="lede">
+        Self-hosted download daemons used in your provider chain.
+      </p>
+
+      {#if cfgError}
+        <div class="callout callout-error" role="alert">
+          <i class="pxi pxi-square-alert" aria-hidden="true"></i>
+          <div class="callout-body"><span>{cfgError}</span></div>
+        </div>
+      {/if}
+      {#if cfgSuccess}
+        <div class="callout callout-success" role="status">
+          <i class="pxi pxi-check" aria-hidden="true"></i>
+          <div class="callout-body"><span>{cfgSuccess}</span></div>
+        </div>
+      {/if}
+
+      {#if cfgLoading}
+        <p class="provider-note provider-loading"><i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Loading services…</p>
+      {:else if appSettings}
+        <form class="cfg-form" onsubmit={handleSaveConfig}>
+          {#if dirtyKeys.length > 0}
+            <div class="save-bar">
+              <span class="save-bar-text mono">{dirtyKeys.length} unsaved change{dirtyKeys.length === 1 ? '' : 's'}</span>
+              <div class="save-bar-actions">
+                <button type="button" class="btn-ghost btn-sm" disabled={cfgSaving} onclick={handleDiscardConfig}>Discard</button>
+                <button type="submit" class="btn-accent btn-sm" disabled={cfgSaving}>
+                  {#if cfgSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save changes{/if}
+                </button>
+              </div>
+            </div>
+          {/if}
+
+          {#each CONNECTION_SERVICE_SECTIONS as section}
+            <div class="provider-panel">
+              <div class="provider-head">
+                <h3 class="provider-name">{section.title}</h3>
+              </div>
+              {#if section.description}
+                <p class="provider-note">{section.description}</p>
+              {/if}
+              <div class="cfg-fields">
+                {#each section.fields as field (field.key)}
+                  {@render fieldRow(field, false)}
+                {/each}
+              </div>
+            </div>
+          {/each}
+
+          {#if dirtyKeys.length > 0}
+            <div class="save-bar">
+              <span class="save-bar-text mono">{dirtyKeys.length} unsaved change{dirtyKeys.length === 1 ? '' : 's'}</span>
+              <div class="save-bar-actions">
+                <button type="button" class="btn-ghost btn-sm" disabled={cfgSaving} onclick={handleDiscardConfig}>Discard</button>
+                <button type="submit" class="btn-accent btn-sm" disabled={cfgSaving}>
+                  {#if cfgSaving}<i class="pxi pxi-loader pxi-spin" aria-hidden="true"></i>Saving…{:else}Save changes{/if}
+                </button>
+              </div>
+            </div>
+          {/if}
+        </form>
+      {/if}
     </section>
   {/if}
 </div>
 
 <style>
-  .tools-page {
+  .settings-page {
     width: 100%;
     box-sizing: border-box;
     padding: var(--space-page);
@@ -1064,7 +1371,6 @@
     gap: 24px;
   }
 
-  /* ── Header ──────────────────────────────────────────────────────────── */
   .page-header {
     flex-direction: column;
     align-items: flex-start;
@@ -1100,7 +1406,6 @@
   }
   .tab-content.narrow { max-width: 880px; }
 
-  /* ── Section heads ───────────────────────────────────────────────────── */
   .section-head {
     display: flex;
     align-items: center;
@@ -1108,7 +1413,6 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .section-head + .lede { margin-top: -8px; }
   h2 {
     display: flex;
     align-items: baseline;
@@ -1117,85 +1421,91 @@
     font-size: 16px;
     line-height: 1.35;
   }
-  .h-count {
-    font-size: 12px;
-    font-weight: 400;
-    letter-spacing: 0;
-    color: var(--muted-2);
-  }
-  .tab-content > .section-head:not(:first-child) { margin-top: 12px; }
 
-  /* ── Sync: create form ───────────────────────────────────────────────── */
-  .create-panel {
+  /* ── Dynamic Config Form ─────────────────────────────────────────────── */
+  .cfg-form {
     display: flex;
     flex-direction: column;
+    gap: 16px;
+  }
+  .filter-bar {
+    display: flex;
+  }
+  .filter-bar .input {
+    width: 100%;
+  }
+  .save-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--border);
+    padding: 12px 16px;
+    border: 1px solid var(--accent);
     border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
   }
-  .field { position: relative; }
-  .field-icon {
-    position: absolute;
-    top: 50%;
-    left: 12px;
-    translate: 0 -50%;
-    font-size: 16px;
-    color: var(--muted-2);
-    pointer-events: none;
-    transition: color var(--motion-fast) var(--ease-out);
+  .save-bar-text {
+    font-size: 12px;
+    color: var(--text-bright);
   }
-  .field:focus-within .field-icon { color: var(--accent); }
-  .field-input { padding-left: 38px; }
-  .create-row {
+  .save-bar-actions {
     display: flex;
-    align-items: center;
     gap: 8px;
   }
-  .create-row .input { flex: 1; }
-  .seg {
-    display: inline-flex;
-    flex-shrink: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    overflow: hidden;
-  }
-  .seg-btn {
-    min-height: 36px;
-    padding: 0 14px;
-    border: 0;
-    background: transparent;
-    color: var(--muted-2);
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    cursor: pointer;
-  }
-  .seg-btn + .seg-btn { border-left: 1px solid var(--border-strong); }
-  .seg-btn:hover:not(.active):not(:disabled) { background: var(--surface-2); color: var(--text-bright); }
-  .seg-btn.active { background: var(--accent-muted); color: var(--text-bright); }
-  .seg-btn:disabled { opacity: 0.45; cursor: default; }
-  .interval-group {
-    flex: 1;
+  .cfg-fields {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    border-top: 1px solid var(--border-soft);
   }
-  .interval-group input { width: 6.5rem; }
-  .unit {
+  .cfg-row {
+    display: grid;
+    grid-template-columns: minmax(14rem, 1fr) minmax(14rem, 1.2fr);
+    align-items: start;
+    gap: 12px 20px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .cfg-row:last-child { border-bottom: 0; padding-bottom: 0; }
+  .cfg-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .cfg-label {
     font-size: 14px;
-    color: var(--muted);
-  }
-  .field-error {
-    margin: 0;
-    font-size: 13px;
-    color: var(--error);
+    font-weight: 500;
+    color: var(--text-bright);
     overflow-wrap: anywhere;
   }
+  .cfg-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .cfg-key {
+    font-size: 11px;
+    color: var(--muted-2);
+    overflow-wrap: anywhere;
+  }
+  .cfg-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .cfg-env-note {
+    font-size: 11px;
+    color: var(--accent);
+  }
+  .cfg-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .cfg-control .input { flex: 1; min-width: 0; }
 
-  /* ── Status tags ─────────────────────────────────────────────────────── */
   .tag {
     display: inline-flex;
     align-items: center;
@@ -1206,7 +1516,7 @@
     border-radius: 4px;
     color: var(--muted);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -1217,154 +1527,32 @@
     background: color-mix(in srgb, var(--success) 12%, transparent);
     color: var(--success);
   }
-
-  /* ── Storage ─────────────────────────────────────────────────────────── */
-  .storage-summary {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin: 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+  .tag-db {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
   }
-  .summary-item {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-    padding: 14px 16px 14px 0;
+  .tag-env {
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+    color: var(--success);
   }
-  .summary-item + .summary-item {
-    padding-left: 16px;
-    border-left: 1px solid var(--border-soft);
-  }
-  dt {
-    font-size: 12px;
-    color: var(--muted-2);
-  }
-  dd {
-    margin: 0;
-    font-size: 14px;
+  .tag-file {
+    border-color: var(--border-strong);
     color: var(--text);
-    overflow-wrap: anywhere;
   }
-  .summary-value {
-    font-size: 22px;
-    font-weight: 500;
-    line-height: 1.2;
-    color: var(--text-bright);
-  }
-
-  .artists-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--border);
-  }
-  .artist-row {
-    display: grid;
-    grid-template-columns: minmax(8rem, 1.2fr) 2fr auto;
-    align-items: center;
-    gap: 16px;
-    min-height: 44px;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .artist-name {
-    min-width: 0;
-    font-size: 14px;
-    color: var(--text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .bar-track {
-    height: 4px;
-    background: var(--surface-2);
-    overflow: hidden;
-  }
-  .bar-fill {
-    width: 100%;
-    height: 100%;
-    background: var(--live);
-    transform-origin: left;
-    transition: transform var(--motion-normal) var(--ease-out);
-  }
-  .artist-meta {
-    display: flex;
-    align-items: baseline;
-    justify-content: flex-end;
-    gap: 12px;
-    font-size: 12px;
-  }
-  .meta-pct { color: var(--text); }
-  .meta-size {
-    min-width: 5.5rem;
-    text-align: right;
-    color: var(--muted-2);
-  }
-
-  /* ── Sync: schedule rows ─────────────────────────────────────────────── */
-  .schedule-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--border);
-  }
-  .schedule-row {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--border-soft);
-  }
-  .schedule-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  .schedule-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .schedule-label {
-    font-size: 15px;
-    font-weight: 500;
-    color: var(--text-bright);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .schedule-row.paused .schedule-label { color: var(--muted); }
-  .schedule-url {
-    font-size: 12px;
-    color: var(--muted-2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .schedule-data {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px 28px;
-    margin: 0;
-  }
-  .schedule-data > div {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    min-width: 0;
-  }
-  .schedule-data dd { font-size: 12px; }
-  .schedule-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+  .tag-warn {
+    border-color: color-mix(in srgb, var(--error) 35%, transparent);
+    color: var(--error);
   }
 
   /* ── Providers ───────────────────────────────────────────────────────── */
+  .create-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .create-row .input { flex: 1; }
   .provider-panel {
     display: flex;
     flex-direction: column;
@@ -1423,72 +1611,15 @@
     cursor: pointer;
   }
 
-  /* ── Skeletons ───────────────────────────────────────────────────────── */
-  .sk {
-    height: 10px;
-    border-radius: 2px;
-    background: var(--surface-2);
-    animation: sk-pulse 1.3s steps(4) infinite;
-  }
-  .sk-name { width: 60%; }
-  .sk-bar { width: 100%; height: 4px; }
-  .sk-meta { width: 4rem; justify-self: end; }
-  .schedule-row.skeleton { gap: 8px; }
-  .schedule-row.skeleton .sk-name { width: 40%; }
-  .schedule-row.skeleton .sk-sub { width: 25%; height: 8px; }
-  @keyframes sk-pulse {
-    50% { opacity: 0.45; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .sk { animation: none; }
-    .bar-fill { transition: none; }
-  }
-
-  /* ── Phones ──────────────────────────────────────────────────────────── */
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
     .page-header h1 { font-size: 28px; }
     .tab { flex-shrink: 0; }
-    .create-panel { padding: 12px; }
+    .cfg-row { grid-template-columns: 1fr; gap: 8px; }
     .create-row { flex-direction: column; align-items: stretch; }
     .create-row .input { flex: 0 0 auto; width: 100%; }
-    .seg { align-self: stretch; }
-    .seg-btn { flex: 1; min-height: 44px; }
-    .interval-group input { width: 7rem; }
     .provider-panel { padding: 16px; }
-    .provider-head, .schedule-top { flex-wrap: wrap; }
-    .schedule-top { gap: 8px; }
-    .schedule-info { flex: 1 1 12rem; }
-    .schedule-data { flex-direction: column; }
-    .schedule-data dt { min-width: 4.5rem; }
-    .schedule-actions > button { flex: 1 1 auto; }
+    .provider-head { flex-wrap: wrap; }
     .scrobble-toggle { min-height: 44px; }
     .provider-note { overflow-wrap: anywhere; }
-    .storage-summary { grid-template-columns: 1fr 1fr; }
-    .summary-item:first-child {
-      grid-column: 1 / -1;
-      border-bottom: 1px solid var(--border-soft);
-    }
-    .summary-item:nth-child(2) { padding-left: 0; border-left: 0; }
-    .artist-row {
-      grid-template-columns: minmax(0, 1fr) auto;
-      grid-template-areas:
-        "name meta"
-        "bar bar";
-      row-gap: 8px;
-    }
-    .artist-name { grid-area: name; }
-    .bar-track, .sk-bar { grid-area: bar; }
-    .artist-meta, .sk-meta { grid-area: meta; }
-    .sk-name { grid-area: name; }
-  }
-  .enabled-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--text);
-    white-space: nowrap;
-    cursor: pointer;
   }
 </style>

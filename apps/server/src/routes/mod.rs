@@ -8,6 +8,7 @@ pub mod lastfm;
 pub mod library;
 pub mod metrics;
 pub mod misc;
+pub mod settings;
 pub mod soundcloud;
 pub mod spotify;
 pub mod spotify_audio;

@@ -11,3 +11,4 @@ tracing = { workspace = true }
 
 config = "0.15.7"
 serde = { workspace = true }
+serde_json = { workspace = true }
