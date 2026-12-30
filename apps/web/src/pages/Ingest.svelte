@@ -831,18 +831,12 @@
     font-size: 16px;
     color: var(--muted);
   }
-  .switch-label {
+  :global(.switch-label) {
     display: inline-flex;
     align-items: center;
     gap: 8px;
     font-size: 14px;
     color: var(--text);
-    cursor: pointer;
-  }
-  .switch-label input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
     cursor: pointer;
   }
   .interval {
@@ -1314,7 +1308,7 @@
     .tags-grid dd, .callout-body { overflow-wrap: anywhere; }
     .files-head { flex-wrap: wrap; }
     .dir-path { max-width: 100%; }
-    .switch-label { min-height: 44px; }
+    :global(.switch-label) { min-height: 44px; }
     .result-msg { display: block; white-space: normal; overflow-wrap: anywhere; }
   }
 </style>

@@ -910,6 +910,7 @@
             {#each filteredPlaylists as p (p.id)}
               <div
                 class="mini-card"
+                role="group"
                 class:active={selectedPlaylist?.id === p.id}
                 oncontextmenu={(e) => openContextMenu(e, { title: p.name, items: playlistMenu(p) })}
               >

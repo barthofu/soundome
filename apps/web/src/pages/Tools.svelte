@@ -30,6 +30,7 @@
     initialTab?: Tab;
   } = $props();
 
+  // svelte-ignore state_referenced_locally
   let activeTab: Tab = $state(initialTab);
 
   function switchTab(tab: Tab) {
@@ -799,7 +800,7 @@
     gap: 8px;
   }
 
-  .enabled-toggle {
+  :global(.enabled-toggle) {
     display: inline-flex;
     align-items: center;
     gap: 6px;

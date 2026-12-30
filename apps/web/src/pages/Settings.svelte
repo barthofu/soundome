@@ -40,6 +40,7 @@
     initialTab?: Tab;
   } = $props();
 
+  // svelte-ignore state_referenced_locally
   let activeTab: Tab = $state(initialTab);
 
   function switchTab(tab: Tab) {
@@ -636,9 +637,7 @@
     }
   }
 
-  async function handleToggleSpotifyDirectAudio(e: Event) {
-    const input = e.currentTarget as HTMLInputElement;
-    const next = input.checked;
+  async function handleToggleSpotifyDirectAudio(next: boolean) {
     if (spaPending) return;
     spaPending = true;
     spaError = null;
@@ -649,7 +648,7 @@
         ? 'Direct Spotify audio (librespot) enabled.'
         : 'Direct Spotify audio (librespot) disabled. Tracks will use your fallback provider chain.';
     } catch (err: unknown) {
-      input.checked = !next;
+      if (spaStatus) spaStatus = { ...spaStatus };
       spaError = err instanceof Error ? err.message : String(err);
     } finally {
       spaPending = false;
@@ -1134,7 +1133,7 @@
             class="scrobble-toggle"
             checked={spaStatus?.direct_audio_enabled ?? false}
             disabled={spaPending || spaStatus?.config_override !== null}
-            onchange={() => handleToggleSpotifyDirectAudio()}
+            onchange={handleToggleSpotifyDirectAudio}
             label="Download audio directly with librespot"
           />
           {#if spaStatus?.config_override !== null && spaStatus?.config_override !== undefined}
@@ -1594,18 +1593,13 @@
     flex-wrap: wrap;
     gap: 8px;
   }
-  .scrobble-toggle {
+  :global(.scrobble-toggle) {
     display: flex;
     align-items: center;
     gap: 8px;
     min-height: 36px;
     font-size: 14px;
     color: var(--text);
-    cursor: pointer;
-  }
-  .scrobble-toggle input {
-    width: auto;
-    margin: 0;
     cursor: pointer;
   }
 
@@ -1617,7 +1611,7 @@
     .create-row .input { flex: 0 0 auto; width: 100%; }
     .provider-panel { padding: 16px; }
     .provider-head { flex-wrap: wrap; }
-    .scrobble-toggle { min-height: 44px; }
+    :global(.scrobble-toggle) { min-height: 44px; }
     .provider-note { overflow-wrap: anywhere; }
   }
 </style>

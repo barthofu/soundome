@@ -1534,7 +1534,7 @@
     color: var(--text);
     box-shadow: var(--float-shadow);
   }
-  .norm-toggle {
+  :global(.norm-toggle) {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -1545,13 +1545,6 @@
     color: var(--text);
     font-size: 13px;
     cursor: pointer;
-  }
-  .norm-toggle input {
-    flex-shrink: 0;
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--accent);
   }
 
   /* Native range inputs (seek + volume): a hairline track, a painted fill

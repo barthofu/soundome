@@ -255,14 +255,6 @@
     min-width: 0;
   }
 
-  /* Selects have no global skin; match the global text inputs. */
-  .ref-field select {
-    padding: 10px 12px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    color: var(--text);
-  }
   .ref-field input { background: var(--bg); }
 
   .btn-toggle-advanced {

@@ -367,6 +367,7 @@
       {#each lib.filteredPlaylists as p (p.id)}
         <div
           class="card clickable"
+          role="group"
           oncontextmenu={(e) => openContextMenu(e, { title: p.name, items: playlistCardMenuItems(p) })}
         >
           <button class="card-main" onclick={() => runNavigation(() => lib.drillIntoPlaylist(p))}>
@@ -424,47 +425,6 @@
   }
   .source { text-transform: uppercase; letter-spacing: 0.06em; }
   .owner { text-transform: none; letter-spacing: normal; }
-
-  .filter-field {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    min-width: 0;
-  }
-  .filter-field .trail {
-    position: absolute;
-    right: 8px;
-    top: 50%;
-    translate: 0 -50%;
-    font-size: 16px;
-    color: var(--muted-2);
-    pointer-events: none;
-  }
-  .filter-select {
-    width: auto;
-    max-width: 180px;
-    min-height: 36px;
-    padding: 0 28px 0 12px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text);
-    font-family: inherit;
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    appearance: none;
-    -webkit-appearance: none;
-    text-overflow: ellipsis;
-    transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
-  }
-  .filter-select:hover { background: var(--surface-2); border-color: var(--border-heavy); }
-  .filter-select.active {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-    background: var(--accent-muted);
-  }
-  .filter-select option { background: var(--float); color: var(--text); }
 
   /* Detail hero: no card chrome; the cover carries the hairline. */
   .detail-hero { display: flex; align-items: flex-end; gap: 20px; margin-bottom: 32px; }
@@ -526,8 +486,6 @@
   .status .pxi { font-size: 16px; }
 
   @media (max-width: 860px), (hover: none) and (pointer: coarse) {
-    .filter-field { flex: 1 1 0; }
-    .filter-select { width: 100%; max-width: none; min-width: 0; min-height: 44px; font-size: 16px; }
     .detail-hero { align-items: flex-start; gap: 16px; margin-bottom: 24px; }
     .detail-info h2 { font-size: 24px; }
     table { min-width: 600px; }

@@ -114,7 +114,6 @@
     background: var(--surface-2); color: var(--muted); cursor: pointer; font-size: 0.8rem;
   }
   .sync-source.active { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-  .sync-source input[type="checkbox"] { cursor: pointer; }
   .sync-empty { font-size: 0.8rem; color: var(--muted); margin: 0; }
   .sync-error { font-size: 0.8rem; color: var(--error); margin: 0 0 0.4rem; }
 </style>
