@@ -606,6 +606,121 @@ html {
   --rim: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
+/* Glassy: monochrome liquid-glass surfaces with specular rims on pure black. */
+:root[data-theme='glassy'] {
+  color-scheme: dark;
+  --bg: #000000;
+  --panel: rgba(16, 16, 16, 0.56);
+  --surface: rgba(255, 255, 255, 0.055);
+  --surface-2: rgba(255, 255, 255, 0.11);
+  --border-soft: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-heavy: rgba(255, 255, 255, 0.34);
+  --text-bright: #ffffff;
+  --text: #ededed;
+  --muted: #a1a1a1;
+  --muted-2: #737373;
+  --text-disabled: #444444;
+
+  --accent: #ffffff;
+  --accent-2: #e5e5e5;
+  --accent-strong: #ffffff;
+  --on-accent: #000000;
+  --live: #d4d4d4;
+  --live-2: #8a8a8a;
+  --on-live: #000000;
+  --brand-warm: #a3a3a3;
+
+  --success: #46a758;
+  --on-success: #000000;
+  --warning: #f5a623;
+  --on-warning: #000000;
+  --error: #ee0000;
+  --on-error: #ffffff;
+
+  --overlay: rgba(0, 0, 0, 0.64);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --shadow: 0 8px 32px -8px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  --float: rgba(16, 16, 16, 0.72);
+  --float-border: rgba(255, 255, 255, 0.24);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 24px 64px -12px rgba(0, 0, 0, 0.85);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme='glassy'] body {
+  background:
+    radial-gradient(68% 52% at 16% 8%, rgba(255, 255, 255, 0.10) 0%, transparent 65%),
+    radial-gradient(54% 48% at 84% 16%, rgba(255, 255, 255, 0.075) 0%, transparent 62%),
+    radial-gradient(58% 52% at 55% 88%, rgba(255, 255, 255, 0.06) 0%, transparent 65%),
+    radial-gradient(42% 38% at 18% 80%, rgba(255, 255, 255, 0.045) 0%, transparent 60%),
+    #000000;
+  background-attachment: fixed;
+}
+
+/* Glassy Light: frosted monochrome white acrylic on soft alabaster. */
+:root[data-theme='glassy-light'] {
+  color-scheme: light;
+  --bg: #ededf0;
+  --panel: rgba(255, 255, 255, 0.64);
+  --surface: rgba(0, 0, 0, 0.045);
+  --surface-2: rgba(0, 0, 0, 0.09);
+  --border-soft: rgba(0, 0, 0, 0.06);
+  --border: rgba(0, 0, 0, 0.10);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --border-heavy: rgba(0, 0, 0, 0.26);
+  --text-bright: #0a0a0a;
+  --text: #171717;
+  --muted: #525252;
+  --muted-2: #737373;
+  --text-disabled: #a3a3a3;
+
+  --accent: #111111;
+  --accent-2: #262626;
+  --accent-strong: #000000;
+  --on-accent: #ffffff;
+  --live: #262626;
+  --live-2: #525252;
+  --on-live: #ffffff;
+  --brand-warm: #525252;
+
+  --success: #166534;
+  --on-success: #ffffff;
+  --warning: #9a4a0a;
+  --on-warning: #ffffff;
+  --error: #b91c1c;
+  --on-error: #ffffff;
+
+  --overlay: rgba(0, 0, 0, 0.24);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow: 0 8px 28px -8px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --float: rgba(255, 255, 255, 0.78);
+  --float-border: rgba(0, 0, 0, 0.12);
+  --float-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 20px 50px -12px rgba(0, 0, 0, 0.18);
+  --rim: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 -1px 0 rgba(0, 0, 0, 0.04);
+}
+
+:root[data-theme='glassy-light'] body {
+  background:
+    radial-gradient(68% 52% at 16% 8%, rgba(255, 255, 255, 0.95) 0%, transparent 65%),
+    radial-gradient(54% 48% at 84% 16%, rgba(0, 0, 0, 0.06) 0%, transparent 62%),
+    radial-gradient(58% 52% at 55% 88%, rgba(0, 0, 0, 0.045) 0%, transparent 65%),
+    radial-gradient(42% 38% at 18% 80%, rgba(255, 255, 255, 0.8) 0%, transparent 60%),
+    #ededf0;
+  background-attachment: fixed;
+}
+
+:root:is([data-theme='glassy'], [data-theme='glassy-light']) dialog,
+:root:is([data-theme='glassy'], [data-theme='glassy-light']) .modal-content {
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(26px) saturate(185%);
+}
+
+:root:is([data-theme='glassy'], [data-theme='glassy-light']) :is(.btn-header, .btn-edit, .btn-cancel, .btn-ghost, .btn-secondary) {
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+
 @media (max-width: 860px), (hover: none) and (pointer: coarse) {
   :root {
     --space-page: 16px;

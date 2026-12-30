@@ -766,4 +766,44 @@
     background: var(--border);
     opacity: 0.7;
   }
+
+  /* ── Glassy themes: liquid-glass surfaces & frosted chrome ────────────── */
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .app-shell,
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .content-panel {
+    background: transparent;
+  }
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .sidebar {
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+    box-shadow: inset -1px 0 0 var(--border-soft);
+  }
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .nav-item.active {
+    box-shadow: var(--rim), inset 0 0 0 1px var(--border);
+  }
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .footer-dock {
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+    box-shadow: var(--rim);
+  }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .footer-dock {
+      background: none;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: none;
+    }
+    :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .mobile-navigation {
+      background: var(--panel);
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
+      backdrop-filter: blur(24px) saturate(150%);
+      box-shadow: var(--rim);
+    }
+  }
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .more-sheet,
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .play-error {
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    backdrop-filter: blur(26px) saturate(150%);
+  }
 </style>

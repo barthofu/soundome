@@ -290,4 +290,10 @@
     .search-kbd { display: none; }
     .tools { margin-left: 0; }
   }
+
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .tracks-toolbar {
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+  }
 </style>

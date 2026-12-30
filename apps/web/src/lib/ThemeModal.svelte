@@ -245,4 +245,22 @@
     font-size: 16px;
     color: var(--accent);
   }
+
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .theme-dialog {
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(160%);
+  }
+  :global(:root[data-theme='glassy']) .dialog-header {
+    background: rgba(16, 16, 16, 0.78);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+  }
+  :global(:root[data-theme='glassy-light']) .dialog-header {
+    background: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+  }
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .theme-row {
+    box-shadow: var(--rim);
+  }
 </style>

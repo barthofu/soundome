@@ -110,6 +110,22 @@ const PALETTES: Record<Theme, ReadonlyArray<readonly [string, string, string]>> 
     ['#bdbdbd', '#666666', '#141414'],
     ['#ffffff', '#737373', '#121212'],
   ],
+  glassy: [
+    ['#ffffff', '#a3a3a3', '#141414'],
+    ['#f5f5f5', '#737373', '#121212'],
+    ['#e5e5e5', '#8a8a8a', '#151515'],
+    ['#d4d4d4', '#525252', '#111111'],
+    ['#ffffff', '#737373', '#131313'],
+    ['#e5e5e5', '#a3a3a3', '#161616'],
+  ],
+  'glassy-light': [
+    ['#111111', '#737373', '#ededef'],
+    ['#171717', '#525252', '#f0f0f2'],
+    ['#262626', '#8a8a8a', '#ebebed'],
+    ['#0a0a0a', '#525252', '#f2f2f4'],
+    ['#404040', '#111111', '#ededef'],
+    ['#171717', '#a3a3a3', '#efeff1'],
+  ],
 };
 
 // 4×4 Bayer matrix: the ordered-dither thresholds behind the retro gradient.

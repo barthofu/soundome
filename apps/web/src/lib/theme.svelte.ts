@@ -11,7 +11,9 @@ export type Theme =
   | 'mono'
   | 'discord'
   | 'spotify'
-  | 'soundcloud-dark';
+  | 'soundcloud-dark'
+  | 'glassy'
+  | 'glassy-light';
 
 export type ThemePreference = 'auto' | Theme;
 
@@ -36,6 +38,8 @@ export const THEMES: readonly ThemeMeta[] = [
   { id: 'discord', label: 'Discord', scheme: 'dark', swatches: ['#313338', '#2b2d31', '#5865f2'] },
   { id: 'spotify', label: 'Spotify', scheme: 'dark', swatches: ['#121212', '#282828', '#1db954'] },
   { id: 'soundcloud-dark', label: 'SoundCloud Dark', scheme: 'dark', swatches: ['#111111', '#1f1f1f', '#ff5500'] },
+  { id: 'glassy', label: 'Glassy', scheme: 'dark', swatches: ['#000000', '#1c1c1c', '#ffffff'] },
+  { id: 'glassy-light', label: 'Glassy Light', scheme: 'light', swatches: ['#ededf0', '#ffffff', '#111111'] },
 ];
 
 const THEME_IDS = new Set<string>(THEMES.map((t) => t.id));

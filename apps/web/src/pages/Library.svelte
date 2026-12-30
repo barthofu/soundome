@@ -335,4 +335,11 @@
     .breadcrumb { flex-wrap: wrap; overflow-wrap: anywhere; }
     .crumb-btn { white-space: normal; text-align: left; }
   }
+
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .lib-top {
+    background: var(--panel);
+    -webkit-backdrop-filter: blur(24px) saturate(150%);
+    backdrop-filter: blur(24px) saturate(150%);
+    border-bottom: 1px solid var(--border-soft);
+  }
 </style>

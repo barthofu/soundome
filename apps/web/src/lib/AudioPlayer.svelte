@@ -1806,4 +1806,31 @@
     .range, .volume { -webkit-appearance: auto; appearance: auto; }
     .play, .np-play { border: 1px solid ButtonText; }
   }
+
+  :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .eq-pop {
+    -webkit-backdrop-filter: blur(26px) saturate(150%);
+    backdrop-filter: blur(26px) saturate(150%);
+  }
+  @media (max-width: 860px), (hover: none) and (pointer: coarse) {
+    :global(:root:is([data-theme='glassy'], [data-theme='glassy-light'])) .player {
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
+      backdrop-filter: blur(24px) saturate(150%);
+    }
+  }
+  :global(:root[data-theme='glassy']) .np {
+    background:
+      radial-gradient(120% 80% at 20% 10%, rgba(255, 255, 255, 0.09), transparent 55%),
+      radial-gradient(100% 80% at 85% 85%, rgba(255, 255, 255, 0.06), transparent 55%),
+      rgba(8, 8, 8, 0.88);
+    -webkit-backdrop-filter: blur(32px) saturate(140%);
+    backdrop-filter: blur(32px) saturate(140%);
+  }
+  :global(:root[data-theme='glassy-light']) .np {
+    background:
+      radial-gradient(120% 80% at 20% 10%, rgba(255, 255, 255, 0.9), transparent 55%),
+      radial-gradient(100% 80% at 85% 85%, rgba(0, 0, 0, 0.06), transparent 55%),
+      rgba(237, 237, 240, 0.86);
+    -webkit-backdrop-filter: blur(32px) saturate(140%);
+    backdrop-filter: blur(32px) saturate(140%);
+  }
 </style>

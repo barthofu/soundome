@@ -20,7 +20,7 @@
       (() => {
         try {
           const pref = localStorage.getItem('soundome:theme:v1');
-          const themes = ['light', 'dark', 'nord', 'poimandres', 'aura', 'catppuccin', 'github', 'github-legacy', 'vercel', 'mono', 'discord', 'spotify', 'soundcloud-dark'];
+          const themes = ['light', 'dark', 'nord', 'poimandres', 'aura', 'catppuccin', 'github', 'github-legacy', 'vercel', 'mono', 'discord', 'spotify', 'soundcloud-dark', 'glassy', 'glassy-light'];
           const hour = new Date().getHours();
           const active = pref && themes.indexOf(pref) !== -1 ? pref : (hour >= 7 && hour < 19 ? 'light' : 'dark');
           document.documentElement.dataset.theme = active;
