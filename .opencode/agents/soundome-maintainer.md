@@ -1,5 +1,5 @@
 ---
-model: github-copilot/gemini-4-hydrogen
+model: github-copilot/gemini-helium
 mode: primary
 ---
 
