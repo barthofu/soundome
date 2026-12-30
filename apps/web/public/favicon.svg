@@ -2,17 +2,13 @@
   <style>
     .accent-stroke { stroke: #a86af4; }
     .fg-stroke { stroke: #fafafa; }
-    .accent-fill { fill: #a86af4; }
     @media (prefers-color-scheme: light) {
       .accent-stroke { stroke: #7438dc; }
       .fg-stroke { stroke: #0a0a0a; }
-      .accent-fill { fill: #7438dc; }
     }
   </style>
   <g>
-    <path class="accent-stroke" d="M6 41 A26 26 0 0 1 58 41" stroke-width="6.5" stroke-linecap="round"/>
-    <path class="fg-stroke" d="M17 41 A15 15 0 0 1 47 41" stroke-width="5.5" stroke-linecap="round"/>
-    <circle class="accent-fill" cx="32" cy="40.5" r="4.6"/>
-    <line class="fg-stroke" x1="5" y1="49.5" x2="59" y2="49.5" stroke-width="3.5" stroke-linecap="round" opacity="0.45"/>
+    <path class="accent-stroke" d="M8 42 A24 24 0 0 1 43 19" stroke-width="6.5" stroke-linecap="round"/>
+    <path class="fg-stroke" d="M7 47 C15 47 18 32 25.5 32 C33 32 35 50 42.5 48 C50 46 53 31 58 19" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>
