@@ -1,31 +1,41 @@
 <script lang="ts">
-  import { MARK_HEIGHT, MARK_WIDTH, markPaths } from './brand-mark.js';
+  import { BRAND_MARK, BRAND_VIEWBOX } from './brand-mark.js';
 
-  // `scale` is CSS pixels per mark pixel; whole numbers keep every pixel crisp.
-  let { scale = 2 }: { scale?: number } = $props();
-  const paths = markPaths();
+  let { size = 28 }: { size?: number } = $props();
+  const { outerArc, innerArc, core, horizon } = BRAND_MARK;
 </script>
 
 <svg
   class="brand-mark"
-  viewBox="0 0 {MARK_WIDTH} {MARK_HEIGHT}"
-  width={MARK_WIDTH * scale}
-  height={MARK_HEIGHT * scale}
-  shape-rendering="crispEdges"
+  viewBox={BRAND_VIEWBOX}
+  width={size}
+  height={size}
+  fill="none"
   aria-hidden="true"
   focusable="false"
 >
-  <path class="hat" d={paths.hat} />
-  <path class="beard" d={paths.beard} />
-  <path class="nose" d={paths.nose} />
+  <path class="accent-stroke" d={outerArc.d} stroke-width={outerArc.strokeWidth} stroke-linecap="round" />
+  <path class="fg-stroke" d={innerArc.d} stroke-width={innerArc.strokeWidth} stroke-linecap="round" />
+  <circle class="accent-fill" cx={core.cx} cy={core.cy} r={core.r} />
+  <line
+    class="fg-stroke"
+    x1={horizon.x1}
+    y1={horizon.y1}
+    x2={horizon.x2}
+    y2={horizon.y2}
+    stroke-width={horizon.strokeWidth}
+    stroke-linecap="round"
+    opacity={horizon.opacity}
+  />
 </svg>
 
 <style>
   .brand-mark { display: block; flex: none; }
-  .hat { fill: var(--accent); }
-  .beard { fill: var(--text-bright); }
-  .nose { fill: var(--brand-warm); }
+  .accent-stroke { stroke: var(--accent); }
+  .fg-stroke { stroke: var(--text-bright); }
+  .accent-fill { fill: var(--accent); }
   @media (forced-colors: active) {
-    .hat, .beard, .nose { fill: CanvasText; }
+    .accent-stroke, .fg-stroke { stroke: CanvasText; }
+    .accent-fill { fill: CanvasText; }
   }
 </style>

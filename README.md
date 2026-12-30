@@ -1,5 +1,5 @@
 <p align="center">
-    <img height="450" src="./assets/images/soundome_logo.png"></img>
+    <img height="260" src="./assets/images/soundome_logo.svg" alt="Soundome">
 </p>
 
 # What is Soundome?

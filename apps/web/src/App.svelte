@@ -202,7 +202,7 @@
 <div class="app-shell">
   <aside class="sidebar">
     <button class="brand" onclick={() => navigate('library')} aria-label="Soundome: open the library">
-      <BrandMark scale={2} />
+      <BrandMark size={28} />
       <span class="brand-name">Soundome</span>
       {#if version}<span class="brand-ver">v{version}</span>{/if}
     </button>
